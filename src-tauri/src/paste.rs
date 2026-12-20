@@ -286,16 +286,20 @@ mod win {
         Some(String::from_utf16_lossy(&units))
     }
 
-    /// Baca isi clipboard: gambar DIB didahulukan bila ada dan tidak
-    /// melebihi 10 MB, selain itu teks unicode sampai `max_text_bytes`.
+    /// Baca isi clipboard: teks didahulukan bila ada, gambar DIB
+    /// hanya bila tidak ada teks. Excel dan aplikasi kantor lain
+    /// menaruh teks sekaligus gambar sel di clipboard; mendahulukan
+    /// gambar membuat salinan sel tercatat sebagai gambar. Screenshot
+    /// dan salin gambar murni tidak membawa teks, tetap tertangkap.
     fn read_clipboard(max_text_bytes: usize) -> Option<ClipboardData> {
         open_clipboard().ok()?;
         let data = unsafe {
-            match read_clipboard_bytes(CF_DIB, MAX_IMAGE_BYTES) {
-                Some(dib) => Some(ClipboardData::Image(dib)),
-                None => read_clipboard_bytes(CF_UNICODETEXT, max_text_bytes)
-                    .and_then(|bytes| bytes_to_text(&bytes))
-                    .map(ClipboardData::Text),
+            match read_clipboard_bytes(CF_UNICODETEXT, max_text_bytes)
+                .and_then(|bytes| bytes_to_text(&bytes))
+            {
+                Some(text) if !text.is_empty() => Some(ClipboardData::Text(text)),
+                _ => read_clipboard_bytes(CF_DIB, MAX_IMAGE_BYTES)
+                    .map(ClipboardData::Image),
             }
         };
         unsafe {

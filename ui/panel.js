@@ -101,6 +101,18 @@
     selected = idx;
   }
 
+  // Hover hanya memindahkan tanda terpilih dan pratinjau, tanpa
+  // menggambar ulang daftar. Menggambar ulang mengganti elemen baris
+  // di tengah klik sehingga pasangan tekan-lepas putus dan klik hilang.
+  function hoverSelect(idx) {
+    if (idx === selected) return;
+    selectEntry(idx);
+    Array.prototype.forEach.call(listEl.querySelectorAll(".panel-row"), function (row) {
+      row.classList.toggle("sel", Number(row.getAttribute("data-idx")) === idx);
+    });
+    renderPreview();
+  }
+
   function isPasteable(entry) {
     return !!entry && entry.type !== "branch";
   }
@@ -201,8 +213,7 @@
         bmeta.textContent = String(branch.children.length);
         row.appendChild(bmeta);
         row.addEventListener("mouseenter", function () {
-          selectEntry(idx);
-          render();
+          hoverSelect(idx);
         });
         row.addEventListener("click", function () {
           selectEntry(idx);
@@ -265,8 +276,7 @@
       row.appendChild(meta);
 
       row.addEventListener("mouseenter", function () {
-        selectEntry(idx);
-        render();
+        hoverSelect(idx);
       });
       row.addEventListener("click", function () {
         selectEntry(idx);
@@ -617,7 +627,10 @@
       row.appendChild(text);
       row.addEventListener("mouseenter", function () {
         promptSelected = idx;
-        renderListPrompt(options);
+        Array.prototype.forEach.call(
+          promptBodyEl.querySelectorAll(".macro-option"), function (r, i) {
+            r.classList.toggle("sel", i === idx);
+          });
       });
       row.addEventListener("click", function () {
         chooseListOption(idx);

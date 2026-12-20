@@ -131,6 +131,8 @@ Teknologi: Tauri 2 dengan WebView2, inti Rust, SQLite dengan WAL dan pencarian F
 
 ## Versi
 
+0.4.1: perbaikan klik mouse di panel yang hilang karena daftar digambar ulang saat hover, dan salinan dari Excel atau aplikasi kantor lain tercatat sebagai teks, bukan gambar sel. Gambar hanya dicatat bila clipboard tidak membawa teks, seperti screenshot.
+
 0.4.0: daftar tree folder di panel dan jendela utama dengan keadaan buka-tutup yang diingat, riwayat clipboard sebagai cabang sendiri, pencarian tetap datar, dan seret ukuran panel dihitung dari acuan titik tekan awal supaya tidak melonjak.
 
 0.3.0: makro templat lengkap kecuali kamus substitusi, pratinjau hasil olahan di panel dan editor, langkah pilih List dan konfirmasi Open di panel, tombol sisip makro di editor.
