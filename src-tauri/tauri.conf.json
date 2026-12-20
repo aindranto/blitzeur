@@ -20,14 +20,16 @@
         "alwaysOnTop": true,
         "decorations": false,
         "focus": true,
-        "height": 520,
+        "height": 560,
         "label": "panel",
-        "resizable": false,
+        "minHeight": 360,
+        "minWidth": 420,
+        "resizable": true,
         "skipTaskbar": true,
         "title": "Blitzeur Panel",
         "url": "panel.html",
         "visible": false,
-        "width": 470
+        "width": 860
       }
     ],
     "withGlobalTauri": false
@@ -45,8 +47,8 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "longDescription": "Blitzeur menyimpan templat teks yang sering dipakai dan menempelkannya ke aplikasi yang sedang aktif lewat panel cepat Ctrl+U.",
-    "shortDescription": "Templat teks cepat: Ctrl+U, pilih, Enter, teks masuk.",
+    "longDescription": "Blitzeur menyimpan templat teks yang sering dipakai dan menempelkannya ke aplikasi yang sedang aktif lewat panel cepat. Panel juga mencatat riwayat clipboard teks dan gambar supaya bisa ditempel ulang, dan hotkey-nya bisa diganti di Pengaturan.",
+    "shortDescription": "Templat teks cepat dan riwayat clipboard, hotkey bisa diganti.",
     "targets": [
       "nsis"
     ],
@@ -58,5 +60,5 @@
   },
   "identifier": "id.blitzeur.desktop",
   "productName": "Blitzeur",
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

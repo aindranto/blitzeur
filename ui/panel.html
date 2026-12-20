@@ -7,22 +7,43 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="panel-body">
-  <div class="panel" role="dialog" aria-label="Pilih templat teks">
-    <div class="panel-search">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9aa3b5" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path></svg>
-      <input id="q" type="text" placeholder="cari templat..." autocomplete="off" spellcheck="false">
-      <span class="key">Esc</span>
-    </div>
+  <div class="panel" role="dialog" aria-label="Pilih templat atau riwayat clipboard">
     <div id="message" class="panel-message" role="alert"></div>
-    <div id="list" class="panel-list"></div>
-    <div id="preview" class="panel-preview"></div>
+    <div class="panel-main">
+      <div class="panel-left" id="panel-left">
+        <div class="panel-search">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9aa3b5" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path></svg>
+          <input id="q" type="text" placeholder="cari templat atau riwayat..." autocomplete="off" spellcheck="false">
+          <span class="key">Esc</span>
+        </div>
+        <div id="list" class="panel-list"></div>
+      </div>
+      <div class="panel-divider" id="divider" title="Seret untuk mengubah lebar daftar"></div>
+      <div class="panel-preview-wrap">
+        <div class="preview-head">
+          <div id="preview-name" class="preview-name"></div>
+          <div id="preview-meta" class="preview-meta"></div>
+        </div>
+        <div id="preview" class="panel-preview"></div>
+      </div>
+    </div>
     <div class="panel-foot">
       <span><b>1..9</b> pilih</span>
       <span><b>Enter</b> tempel</span>
       <span><b>Ctrl+C</b> salin</span>
       <span class="spacer"></span>
+      <button id="pause" type="button">Jeda pencatatan</button>
       <button id="manage" type="button">Kelola</button>
     </div>
+    <!-- Pegangan seret ukuran di tepi dan sudut panel tanpa bingkai. -->
+    <div class="rz rz-n" data-dir="north"></div>
+    <div class="rz rz-s" data-dir="south"></div>
+    <div class="rz rz-e" data-dir="east"></div>
+    <div class="rz rz-w" data-dir="west"></div>
+    <div class="rz rz-ne" data-dir="northeast"></div>
+    <div class="rz rz-nw" data-dir="northwest"></div>
+    <div class="rz rz-se" data-dir="southeast"></div>
+    <div class="rz rz-sw" data-dir="southwest"></div>
   </div>
   <script src="bridge.js"></script>
   <script src="panel.js"></script>

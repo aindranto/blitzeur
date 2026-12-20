@@ -1,22 +1,29 @@
-//! Blitzeur v0.1: templat teks cepat untuk Windows.
+//! Blitzeur: templat teks cepat untuk Windows.
 //!
-//! Ctrl+U membuka Quick Panel, Enter menempel templat ke aplikasi
-//! yang tadi aktif, Ctrl+O menempel ulang item terakhir. Jendela
-//! utama mengelola folder dan templat. Semua data lokal di SQLite.
+//! Hotkey panel (bawaan Ctrl+U) membuka Quick Panel di tengah
+//! monitor jendela tujuan, Enter menempel templat atau riwayat
+//! clipboard ke aplikasi yang tadi aktif, hotkey terakhir (bawaan
+//! Ctrl+O) menempel ulang item terakhir. Jendela utama mengelola
+//! folder, templat, riwayat, dan pengaturan. Semua data lokal di
+//! SQLite.
 
+mod clipboard;
 mod db;
 mod paste;
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use tauri::{
     menu::{MenuBuilder, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, PhysicalPosition, WebviewWindow, WindowEvent,
+    window::ResizeDirection,
+    AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewWindow, WindowEvent,
 };
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
-struct AppState {
+pub(crate) struct AppState {
     db: Mutex<db::Db>,
     /// HWND jendela tujuan, dicatat sebelum panel dibuka.
     target: Mutex<Option<isize>>,
@@ -25,13 +32,411 @@ struct AppState {
     /// Kapan panel terakhir ditampilkan, untuk menahan sembunyi
     /// otomatis sesaat sesudah dibuka.
     panel_shown_at: Mutex<Option<Instant>>,
+    /// Hotkey aktif (panel, item terakhir). Handler shortcut
+    /// membandingkan dengan ini, bukan angka tetap.
+    hotkeys: Mutex<(Shortcut, Shortcut)>,
+    /// Item menu tray panel, untuk memperbarui label hotkey.
+    tray_panel_item: Mutex<Option<MenuItem<tauri::Wry>>>,
 }
 
-fn lock_db<'a>(state: &'a AppState) -> std::sync::MutexGuard<'a, db::Db> {
+pub(crate) fn lock_db<'a>(state: &'a AppState) -> std::sync::MutexGuard<'a, db::Db> {
     state.db.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-// ---------- perintah IPC ----------
+fn default_panel_shortcut() -> Shortcut {
+    Shortcut::new(Some(Modifiers::CONTROL), Code::KeyU)
+}
+
+fn default_last_shortcut() -> Shortcut {
+    Shortcut::new(Some(Modifiers::CONTROL), Code::KeyO)
+}
+
+// ---------- pengaturan ----------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Settings {
+    pub panel_width: f64,
+    pub panel_height: f64,
+    pub main_width: f64,
+    pub main_height: f64,
+    pub panel_list_width: f64,
+    pub hotkey_panel: String,
+    pub hotkey_last: String,
+    pub history_enabled: bool,
+    pub history_paused: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            panel_width: 860.0,
+            panel_height: 560.0,
+            main_width: 1020.0,
+            main_height: 680.0,
+            panel_list_width: 340.0,
+            hotkey_panel: "ctrl+u".to_string(),
+            hotkey_last: "ctrl+o".to_string(),
+            history_enabled: true,
+            history_paused: false,
+        }
+    }
+}
+
+/// Jepit ukuran jendela ke batas wajar. None untuk label tak dikenal.
+fn clamp_window_size(label: &str, width: f64, height: f64) -> Option<(f64, f64)> {
+    let (min_width, min_height) = match label {
+        "panel" => (420.0, 360.0),
+        "main" => (760.0, 520.0),
+        _ => return None,
+    };
+    let width = if width.is_finite() { width } else { min_width };
+    let height = if height.is_finite() { height } else { min_height };
+    Some((
+        width.clamp(min_width, 4000.0),
+        height.clamp(min_height, 4000.0),
+    ))
+}
+
+fn clamp_panel_list_width(width: f64) -> f64 {
+    if width.is_finite() {
+        width.clamp(220.0, 900.0)
+    } else {
+        340.0
+    }
+}
+
+fn load_settings(database: &db::Db) -> Settings {
+    let defaults = Settings::default();
+    let get_f64 = |key: &str, fallback: f64| {
+        db::get_setting(database, key)
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|value| value.is_finite())
+            .unwrap_or(fallback)
+    };
+    let get_hotkey = |key: &str, fallback: &str| {
+        db::get_setting(database, key)
+            .and_then(|value| parse_hotkey(&value).ok())
+            .map(|shortcut| canonical_hotkey(&shortcut))
+            .unwrap_or_else(|| fallback.to_string())
+    };
+    let (panel_width, panel_height) = clamp_window_size(
+        "panel",
+        get_f64("panel_width", defaults.panel_width),
+        get_f64("panel_height", defaults.panel_height),
+    )
+    .unwrap_or((defaults.panel_width, defaults.panel_height));
+    let (main_width, main_height) = clamp_window_size(
+        "main",
+        get_f64("main_width", defaults.main_width),
+        get_f64("main_height", defaults.main_height),
+    )
+    .unwrap_or((defaults.main_width, defaults.main_height));
+    Settings {
+        panel_width,
+        panel_height,
+        main_width,
+        main_height,
+        panel_list_width: clamp_panel_list_width(get_f64(
+            "panel_list_width",
+            defaults.panel_list_width,
+        )),
+        hotkey_panel: get_hotkey("hotkey_panel", &defaults.hotkey_panel),
+        hotkey_last: get_hotkey("hotkey_last", &defaults.hotkey_last),
+        history_enabled: db::get_setting(database, "history_enabled").as_deref() != Some("0"),
+        history_paused: db::get_setting(database, "history_paused").as_deref() == Some("1"),
+    }
+}
+
+// ---------- hotkey: parse, label, bentuk kanonis ----------
+
+fn parse_key(name: &str) -> Result<Code, String> {
+    let mut chars = name.chars();
+    if let (Some(single), None) = (chars.next(), chars.next()) {
+        return match single {
+            'a' => Ok(Code::KeyA),
+            'b' => Ok(Code::KeyB),
+            'c' => Ok(Code::KeyC),
+            'd' => Ok(Code::KeyD),
+            'e' => Ok(Code::KeyE),
+            'f' => Ok(Code::KeyF),
+            'g' => Ok(Code::KeyG),
+            'h' => Ok(Code::KeyH),
+            'i' => Ok(Code::KeyI),
+            'j' => Ok(Code::KeyJ),
+            'k' => Ok(Code::KeyK),
+            'l' => Ok(Code::KeyL),
+            'm' => Ok(Code::KeyM),
+            'n' => Ok(Code::KeyN),
+            'o' => Ok(Code::KeyO),
+            'p' => Ok(Code::KeyP),
+            'q' => Ok(Code::KeyQ),
+            'r' => Ok(Code::KeyR),
+            's' => Ok(Code::KeyS),
+            't' => Ok(Code::KeyT),
+            'u' => Ok(Code::KeyU),
+            'v' => Ok(Code::KeyV),
+            'w' => Ok(Code::KeyW),
+            'x' => Ok(Code::KeyX),
+            'y' => Ok(Code::KeyY),
+            'z' => Ok(Code::KeyZ),
+            '0' => Ok(Code::Digit0),
+            '1' => Ok(Code::Digit1),
+            '2' => Ok(Code::Digit2),
+            '3' => Ok(Code::Digit3),
+            '4' => Ok(Code::Digit4),
+            '5' => Ok(Code::Digit5),
+            '6' => Ok(Code::Digit6),
+            '7' => Ok(Code::Digit7),
+            '8' => Ok(Code::Digit8),
+            '9' => Ok(Code::Digit9),
+            _ => Err(format!("Tombol \"{name}\" tidak dikenal.")),
+        };
+    }
+    match name {
+        "space" => Ok(Code::Space),
+        "enter" => Ok(Code::Enter),
+        "tab" => Ok(Code::Tab),
+        "escape" => Ok(Code::Escape),
+        "f1" => Ok(Code::F1),
+        "f2" => Ok(Code::F2),
+        "f3" => Ok(Code::F3),
+        "f4" => Ok(Code::F4),
+        "f5" => Ok(Code::F5),
+        "f6" => Ok(Code::F6),
+        "f7" => Ok(Code::F7),
+        "f8" => Ok(Code::F8),
+        "f9" => Ok(Code::F9),
+        "f10" => Ok(Code::F10),
+        "f11" => Ok(Code::F11),
+        "f12" => Ok(Code::F12),
+        "arrowup" => Ok(Code::ArrowUp),
+        "arrowdown" => Ok(Code::ArrowDown),
+        "arrowleft" => Ok(Code::ArrowLeft),
+        "arrowright" => Ok(Code::ArrowRight),
+        "home" => Ok(Code::Home),
+        "end" => Ok(Code::End),
+        "pageup" => Ok(Code::PageUp),
+        "pagedown" => Ok(Code::PageDown),
+        "insert" => Ok(Code::Insert),
+        "delete" => Ok(Code::Delete),
+        "backspace" => Ok(Code::Backspace),
+        "minus" => Ok(Code::Minus),
+        "equal" => Ok(Code::Equal),
+        "comma" => Ok(Code::Comma),
+        "period" => Ok(Code::Period),
+        "slash" => Ok(Code::Slash),
+        "backslash" => Ok(Code::Backslash),
+        "semicolon" => Ok(Code::Semicolon),
+        "quote" => Ok(Code::Quote),
+        "bracketleft" => Ok(Code::BracketLeft),
+        "bracketright" => Ok(Code::BracketRight),
+        "backquote" => Ok(Code::Backquote),
+        _ => Err(format!("Tombol \"{name}\" tidak dikenal.")),
+    }
+}
+
+fn code_name(code: Code) -> Option<&'static str> {
+    Some(match code {
+        Code::KeyA => "a",
+        Code::KeyB => "b",
+        Code::KeyC => "c",
+        Code::KeyD => "d",
+        Code::KeyE => "e",
+        Code::KeyF => "f",
+        Code::KeyG => "g",
+        Code::KeyH => "h",
+        Code::KeyI => "i",
+        Code::KeyJ => "j",
+        Code::KeyK => "k",
+        Code::KeyL => "l",
+        Code::KeyM => "m",
+        Code::KeyN => "n",
+        Code::KeyO => "o",
+        Code::KeyP => "p",
+        Code::KeyQ => "q",
+        Code::KeyR => "r",
+        Code::KeyS => "s",
+        Code::KeyT => "t",
+        Code::KeyU => "u",
+        Code::KeyV => "v",
+        Code::KeyW => "w",
+        Code::KeyX => "x",
+        Code::KeyY => "y",
+        Code::KeyZ => "z",
+        Code::Digit0 => "0",
+        Code::Digit1 => "1",
+        Code::Digit2 => "2",
+        Code::Digit3 => "3",
+        Code::Digit4 => "4",
+        Code::Digit5 => "5",
+        Code::Digit6 => "6",
+        Code::Digit7 => "7",
+        Code::Digit8 => "8",
+        Code::Digit9 => "9",
+        Code::Space => "space",
+        Code::Enter => "enter",
+        Code::Tab => "tab",
+        Code::Escape => "escape",
+        Code::F1 => "f1",
+        Code::F2 => "f2",
+        Code::F3 => "f3",
+        Code::F4 => "f4",
+        Code::F5 => "f5",
+        Code::F6 => "f6",
+        Code::F7 => "f7",
+        Code::F8 => "f8",
+        Code::F9 => "f9",
+        Code::F10 => "f10",
+        Code::F11 => "f11",
+        Code::F12 => "f12",
+        Code::ArrowUp => "arrowup",
+        Code::ArrowDown => "arrowdown",
+        Code::ArrowLeft => "arrowleft",
+        Code::ArrowRight => "arrowright",
+        Code::Home => "home",
+        Code::End => "end",
+        Code::PageUp => "pageup",
+        Code::PageDown => "pagedown",
+        Code::Insert => "insert",
+        Code::Delete => "delete",
+        Code::Backspace => "backspace",
+        Code::Minus => "minus",
+        Code::Equal => "equal",
+        Code::Comma => "comma",
+        Code::Period => "period",
+        Code::Slash => "slash",
+        Code::Backslash => "backslash",
+        Code::Semicolon => "semicolon",
+        Code::Quote => "quote",
+        Code::BracketLeft => "bracketleft",
+        Code::BracketRight => "bracketright",
+        Code::Backquote => "backquote",
+        _ => return None,
+    })
+}
+
+/// Uraikan hotkey dari UI, mis. "ctrl+alt+u". Wajib ada modifier dan
+/// tepat satu tombol utama. Fungsi murni.
+fn parse_hotkey(value: &str) -> Result<Shortcut, String> {
+    let mut mods = Modifiers::empty();
+    let mut key: Option<Code> = None;
+    for part in value.split('+') {
+        let part = part.trim().to_ascii_lowercase();
+        if part.is_empty() {
+            return Err("Format hotkey tidak valid.".to_string());
+        }
+        let modifier = match part.as_str() {
+            "ctrl" | "control" => Some(Modifiers::CONTROL),
+            "alt" => Some(Modifiers::ALT),
+            "shift" => Some(Modifiers::SHIFT),
+            "super" | "win" | "meta" => Some(Modifiers::SUPER),
+            _ => None,
+        };
+        match modifier {
+            Some(modifier) => {
+                if mods.contains(modifier) {
+                    return Err("Modifier yang sama ditulis dua kali.".to_string());
+                }
+                mods |= modifier;
+            }
+            None => {
+                if key.is_some() {
+                    return Err("Hotkey hanya boleh punya satu tombol utama.".to_string());
+                }
+                key = Some(parse_key(&part)?);
+            }
+        }
+    }
+    let key = key.ok_or("Hotkey wajib punya tombol utama selain modifier.".to_string())?;
+    if mods.is_empty() {
+        return Err(
+            "Hotkey wajib memakai modifier (Ctrl, Alt, Shift, atau Win) supaya tidak merebut ketikan biasa."
+                .to_string(),
+        );
+    }
+    Ok(Shortcut::new(Some(mods), key))
+}
+
+/// Bentuk simpan yang rapi: modifier urut ctrl, alt, shift, super,
+/// lalu tombol utama, semua huruf kecil.
+fn canonical_hotkey(shortcut: &Shortcut) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    if shortcut.mods.contains(Modifiers::CONTROL) {
+        parts.push("ctrl");
+    }
+    if shortcut.mods.contains(Modifiers::ALT) {
+        parts.push("alt");
+    }
+    if shortcut.mods.contains(Modifiers::SHIFT) {
+        parts.push("shift");
+    }
+    if shortcut.mods.contains(Modifiers::SUPER) {
+        parts.push("super");
+    }
+    parts.push(code_name(shortcut.key).unwrap_or("?"));
+    parts.join("+")
+}
+
+/// Label tampil, mis. "Ctrl+Alt+U".
+fn hotkey_label(shortcut: &Shortcut) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if shortcut.mods.contains(Modifiers::CONTROL) {
+        parts.push("Ctrl".to_string());
+    }
+    if shortcut.mods.contains(Modifiers::ALT) {
+        parts.push("Alt".to_string());
+    }
+    if shortcut.mods.contains(Modifiers::SHIFT) {
+        parts.push("Shift".to_string());
+    }
+    if shortcut.mods.contains(Modifiers::SUPER) {
+        parts.push("Win".to_string());
+    }
+    let key_label = match code_name(shortcut.key) {
+        Some(name) if name.len() == 1 => name.to_ascii_uppercase(),
+        Some("space") => "Spasi".to_string(),
+        Some("enter") => "Enter".to_string(),
+        Some("tab") => "Tab".to_string(),
+        Some("escape") => "Esc".to_string(),
+        Some("arrowup") => "Panah Atas".to_string(),
+        Some("arrowdown") => "Panah Bawah".to_string(),
+        Some("arrowleft") => "Panah Kiri".to_string(),
+        Some("arrowright") => "Panah Kanan".to_string(),
+        Some("home") => "Home".to_string(),
+        Some("end") => "End".to_string(),
+        Some("pageup") => "PageUp".to_string(),
+        Some("pagedown") => "PageDown".to_string(),
+        Some("insert") => "Insert".to_string(),
+        Some("delete") => "Delete".to_string(),
+        Some("backspace") => "Backspace".to_string(),
+        Some("minus") => "-".to_string(),
+        Some("equal") => "=".to_string(),
+        Some("comma") => ",".to_string(),
+        Some("period") => ".".to_string(),
+        Some("slash") => "/".to_string(),
+        Some("backslash") => "\\".to_string(),
+        Some("semicolon") => ";".to_string(),
+        Some("quote") => "'".to_string(),
+        Some("bracketleft") => "[".to_string(),
+        Some("bracketright") => "]".to_string(),
+        Some("backquote") => "`".to_string(),
+        Some(name) => name.to_ascii_uppercase(),
+        None => format!("{:?}", shortcut.key),
+    };
+    parts.push(key_label);
+    parts.join("+")
+}
+
+fn same_shortcut(a: &Shortcut, b: &Shortcut) -> bool {
+    a.mods == b.mods && a.key == b.key
+}
+
+fn active_hotkeys(state: &AppState) -> (Shortcut, Shortcut) {
+    let hotkeys = state.hotkeys.lock().unwrap_or_else(|e| e.into_inner());
+    (hotkeys.0.clone(), hotkeys.1.clone())
+}
+
+// ---------- perintah IPC: templat dan folder ----------
 
 #[tauri::command]
 fn list_items(state: tauri::State<'_, AppState>, query: Option<String>) -> Result<Vec<db::Item>, String> {
@@ -97,6 +502,26 @@ fn open_main(app: AppHandle) {
     show_main(&app);
 }
 
+/// Seret tepi/sudut panel untuk mengubah ukurannya. Dipanggil UI
+/// dari pegangan seret panel tanpa bingkai.
+#[tauri::command]
+fn start_resize(app: AppHandle, direction: String) {
+    let direction = match direction.as_str() {
+        "east" => ResizeDirection::East,
+        "west" => ResizeDirection::West,
+        "north" => ResizeDirection::North,
+        "south" => ResizeDirection::South,
+        "northeast" => ResizeDirection::NorthEast,
+        "northwest" => ResizeDirection::NorthWest,
+        "southeast" => ResizeDirection::SouthEast,
+        "southwest" => ResizeDirection::SouthWest,
+        _ => return,
+    };
+    if let Some(panel) = app.get_webview_window("panel") {
+        let _ = panel.start_resize_dragging(direction);
+    }
+}
+
 /// Salin templat ke clipboard saja, tanpa menempel.
 #[tauri::command]
 fn copy_item(app: AppHandle, state: tauri::State<'_, AppState>, id: i64) -> Result<(), String> {
@@ -125,6 +550,277 @@ fn paste_item(app: AppHandle, state: tauri::State<'_, AppState>, id: i64) -> Res
     Ok(())
 }
 
+// ---------- perintah IPC: pengaturan ----------
+
+#[tauri::command]
+fn get_settings(state: tauri::State<'_, AppState>) -> Settings {
+    let db = lock_db(&state);
+    load_settings(&db)
+}
+
+#[tauri::command]
+fn save_window_size(state: tauri::State<'_, AppState>, label: String, width: f64, height: f64) {
+    let Some((width, height)) = clamp_window_size(&label, width, height) else {
+        return;
+    };
+    let db = lock_db(&state);
+    let _ = db::set_setting(&db, &format!("{label}_width"), &width.to_string());
+    let _ = db::set_setting(&db, &format!("{label}_height"), &height.to_string());
+}
+
+#[tauri::command]
+fn save_panel_list_width(state: tauri::State<'_, AppState>, width: f64) {
+    let db = lock_db(&state);
+    let _ = db::set_setting(
+        &db,
+        "panel_list_width",
+        &clamp_panel_list_width(width).to_string(),
+    );
+}
+
+#[tauri::command]
+fn set_history_enabled(state: tauri::State<'_, AppState>, enabled: bool) {
+    let db = lock_db(&state);
+    let _ = db::set_setting(&db, "history_enabled", if enabled { "1" } else { "0" });
+}
+
+#[tauri::command]
+fn set_history_paused(state: tauri::State<'_, AppState>, paused: bool) {
+    let db = lock_db(&state);
+    let _ = db::set_setting(&db, "history_paused", if paused { "1" } else { "0" });
+}
+
+fn try_register(app: &AppHandle, shortcut: Shortcut) -> Result<(), String> {
+    app.global_shortcut()
+        .register(shortcut)
+        .map_err(|e| e.to_string())
+}
+
+fn try_unregister(app: &AppHandle, shortcut: Shortcut) {
+    let _ = app.global_shortcut().unregister(shortcut);
+}
+
+/// Ganti satu hotkey. Pendaftaran lama dilepas, yang baru
+/// didaftarkan; kalau gagal, yang lama dipasang kembali supaya tidak
+/// ada keadaan tanpa hotkey gara-gara gagal simpan.
+#[tauri::command]
+fn set_hotkey(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    which: String,
+    value: String,
+) -> Result<String, String> {
+    let new_shortcut = parse_hotkey(&value)?;
+    let (panel_hotkey, last_hotkey) = active_hotkeys(&state);
+    let (old_shortcut, other_shortcut, other_name, setting_key) = match which.as_str() {
+        "panel" => (panel_hotkey, last_hotkey, "item terakhir", "hotkey_panel"),
+        "last" => (last_hotkey, panel_hotkey, "panel cepat", "hotkey_last"),
+        _ => return Err("Pilihan hotkey tidak dikenal.".to_string()),
+    };
+    if same_shortcut(&new_shortcut, &other_shortcut) {
+        return Err(format!(
+            "Hotkey {} sudah dipakai untuk {other_name}. Pilih kombinasi lain.",
+            hotkey_label(&new_shortcut)
+        ));
+    }
+    if same_shortcut(&new_shortcut, &old_shortcut) {
+        let db = lock_db(&state);
+        let _ = db::set_setting(&db, setting_key, &canonical_hotkey(&new_shortcut));
+        return Ok(hotkey_label(&new_shortcut));
+    }
+    try_unregister(&app, old_shortcut.clone());
+    match try_register(&app, new_shortcut.clone()) {
+        Ok(()) => {
+            {
+                let mut hotkeys = state.hotkeys.lock().unwrap_or_else(|e| e.into_inner());
+                if which == "panel" {
+                    hotkeys.0 = new_shortcut.clone();
+                } else {
+                    hotkeys.1 = new_shortcut.clone();
+                }
+            }
+            {
+                let db = lock_db(&state);
+                let _ = db::set_setting(&db, setting_key, &canonical_hotkey(&new_shortcut));
+            }
+            if which == "panel" {
+                update_tray_panel_label(&app);
+            }
+            Ok(hotkey_label(&new_shortcut))
+        }
+        Err(error) => {
+            // Pasang kembali hotkey lama.
+            let _ = try_register(&app, old_shortcut);
+            Err(format!(
+                "Hotkey {} tidak bisa dipakai, mungkin sudah digunakan aplikasi lain. Hotkey lama tetap aktif. ({error})",
+                hotkey_label(&new_shortcut)
+            ))
+        }
+    }
+}
+
+/// Kembalikan kedua hotkey ke bawaan Ctrl+U dan Ctrl+O.
+#[tauri::command]
+fn reset_hotkeys(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<Settings, String> {
+    let (old_panel, old_last) = active_hotkeys(&state);
+    let new_panel = default_panel_shortcut();
+    let new_last = default_last_shortcut();
+    try_unregister(&app, old_panel.clone());
+    try_unregister(&app, old_last.clone());
+    let restore_old = |app: &AppHandle| {
+        let _ = try_register(app, old_panel.clone());
+        let _ = try_register(app, old_last.clone());
+    };
+    if let Err(error) = try_register(&app, new_panel.clone()) {
+        restore_old(&app);
+        return Err(format!(
+            "Hotkey bawaan {} tidak bisa dipakai, mungkin sudah digunakan aplikasi lain. Hotkey lama tetap aktif. ({error})",
+            hotkey_label(&new_panel)
+        ));
+    }
+    if let Err(error) = try_register(&app, new_last.clone()) {
+        try_unregister(&app, new_panel);
+        restore_old(&app);
+        return Err(format!(
+            "Hotkey bawaan {} tidak bisa dipakai, mungkin sudah digunakan aplikasi lain. Hotkey lama tetap aktif. ({error})",
+            hotkey_label(&new_last)
+        ));
+    }
+    {
+        let mut hotkeys = state.hotkeys.lock().unwrap_or_else(|e| e.into_inner());
+        *hotkeys = (new_panel.clone(), new_last.clone());
+    }
+    let settings = {
+        let db = lock_db(&state);
+        let _ = db::set_setting(&db, "hotkey_panel", &canonical_hotkey(&new_panel));
+        let _ = db::set_setting(&db, "hotkey_last", &canonical_hotkey(&new_last));
+        load_settings(&db)
+    };
+    update_tray_panel_label(&app);
+    Ok(settings)
+}
+
+// ---------- perintah IPC: riwayat clipboard ----------
+
+#[derive(Debug, Serialize)]
+pub struct HistoryPreview {
+    pub kind: String,
+    pub text: Option<String>,
+    pub image_data_url: Option<String>,
+    pub sensitive: bool,
+    pub source_app: Option<String>,
+    pub created_at: i64,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+}
+
+#[tauri::command]
+fn list_history(state: tauri::State<'_, AppState>, query: Option<String>) -> Vec<db::HistoryEntry> {
+    let db = lock_db(&state);
+    db::list_history(&db, query.as_deref()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn get_history_preview(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    reveal: bool,
+) -> Result<HistoryPreview, String> {
+    let row = {
+        let db = lock_db(&state);
+        db::get_history(&db, id)?.ok_or_else(|| "Entri riwayat tidak ditemukan.".to_string())?
+    };
+    if row.kind == "image" {
+        let dib = row
+            .image
+            .ok_or_else(|| "Data gambar riwayat kosong.".to_string())?;
+        Ok(HistoryPreview {
+            kind: row.kind,
+            text: None,
+            image_data_url: Some(clipboard::dib_to_png_data_url(&dib)?),
+            sensitive: false,
+            source_app: row.source_app,
+            created_at: row.created_at,
+            width: row.width,
+            height: row.height,
+        })
+    } else {
+        let body = row.body.unwrap_or_default();
+        let sensitive = db::looks_sensitive(&body);
+        Ok(HistoryPreview {
+            kind: row.kind,
+            text: if sensitive && !reveal {
+                None
+            } else {
+                Some(body)
+            },
+            image_data_url: None,
+            sensitive,
+            source_app: row.source_app,
+            created_at: row.created_at,
+            width: row.width,
+            height: row.height,
+        })
+    }
+}
+
+fn history_payload(state: &AppState, id: i64) -> Result<paste::ClipboardData, String> {
+    let row = {
+        let db = lock_db(state);
+        db::get_history(&db, id)?.ok_or_else(|| "Entri riwayat tidak ditemukan.".to_string())?
+    };
+    if row.kind == "image" {
+        row.image
+            .map(paste::ClipboardData::Image)
+            .ok_or_else(|| "Data gambar riwayat kosong.".to_string())
+    } else {
+        Ok(paste::ClipboardData::Text(row.body.unwrap_or_default()))
+    }
+}
+
+/// Tempel ulang entri riwayat (teks atau gambar) ke jendela tujuan.
+#[tauri::command]
+fn paste_history(app: AppHandle, state: tauri::State<'_, AppState>, id: i64) -> Result<(), String> {
+    let payload = history_payload(&state, id)?;
+    let target = *state.target.lock().unwrap_or_else(|e| e.into_inner());
+    start_paste_payload(app, target, payload, None);
+    Ok(())
+}
+
+/// Salin entri riwayat ke clipboard saja, lalu sembunyikan panel.
+#[tauri::command]
+fn copy_history(app: AppHandle, state: tauri::State<'_, AppState>, id: i64) -> Result<(), String> {
+    let payload = history_payload(&state, id)?;
+    match &payload {
+        paste::ClipboardData::Text(text) => paste::write_clipboard_text(text)?,
+        paste::ClipboardData::Image(dib) => paste::write_clipboard_image(dib)?,
+    }
+    if let Some(panel) = app.get_webview_window("panel") {
+        let _ = panel.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn toggle_history_pin(state: tauri::State<'_, AppState>, id: i64, pinned: bool) {
+    let db = lock_db(&state);
+    let _ = db::toggle_history_pin(&db, id, pinned);
+}
+
+#[tauri::command]
+fn delete_history(state: tauri::State<'_, AppState>, id: i64) {
+    let db = lock_db(&state);
+    let _ = db::delete_history(&db, id);
+}
+
+#[tauri::command]
+fn clear_history(state: tauri::State<'_, AppState>) {
+    let db = lock_db(&state);
+    let _ = db::clear_history(&db);
+}
+
+// ---------- tempel ----------
+
 fn start_paste(app: AppHandle, item_id: i64, target: Option<isize>) {
     if let Some(panel) = app.get_webview_window("panel") {
         let _ = panel.hide();
@@ -152,6 +848,37 @@ fn start_paste(app: AppHandle, item_id: i64, target: Option<isize>) {
                 let state = app.state::<AppState>();
                 let db = lock_db(&state);
                 let _ = db::mark_used(&db, item_id);
+            }
+            Err(message) => {
+                set_pending(&app, message);
+                show_panel_again(&app);
+            }
+        }
+    });
+}
+
+/// Tempel isi clipboard (teks/gambar riwayat) di thread terpisah.
+fn start_paste_payload(
+    app: AppHandle,
+    target: Option<isize>,
+    payload: paste::ClipboardData,
+    mark_item: Option<i64>,
+) {
+    if let Some(panel) = app.get_webview_window("panel") {
+        let _ = panel.hide();
+    }
+    std::thread::spawn(move || {
+        let result = match &payload {
+            paste::ClipboardData::Text(text) => paste::paste_text(target, text),
+            paste::ClipboardData::Image(dib) => paste::paste_image(target, dib),
+        };
+        match result {
+            Ok(()) => {
+                if let Some(item_id) = mark_item {
+                    let state = app.state::<AppState>();
+                    let db = lock_db(&state);
+                    let _ = db::mark_used(&db, item_id);
+                }
             }
             Err(message) => {
                 set_pending(&app, message);
@@ -203,7 +930,7 @@ fn show_panel(app: &AppHandle, capture_target: bool) {
                 paste::foreground_hwnd();
         }
     }
-    position_panel(&panel);
+    position_panel(app, &panel);
     if let Some(state) = app.try_state::<AppState>() {
         *state
             .panel_shown_at
@@ -224,34 +951,70 @@ fn toggle_panel(app: &AppHandle) {
     show_panel(app, true);
 }
 
-/// Panel muncul dekat kursor, digeser supaya tidak keluar layar
-/// utama. Perkiraan sederhana untuk v0.1.
-fn position_panel(panel: &WebviewWindow) {
-    let Some((cx, cy)) = paste::cursor_pos() else {
+/// Panel selalu muncul di tengah monitor tempat jendela tujuan
+/// berada; kalau titik tujuan tidak diketahui, pakai posisi kursor,
+/// lalu monitor utama. Panel dijepit ke area monitor itu.
+fn position_panel(app: &AppHandle, panel: &WebviewWindow) {
+    let target = app
+        .try_state::<AppState>()
+        .and_then(|state| *state.target.lock().unwrap_or_else(|e| e.into_inner()));
+    let point = target
+        .and_then(paste::window_center)
+        .or_else(paste::cursor_pos);
+    let size = panel.outer_size().unwrap_or(tauri::PhysicalSize {
+        width: 860,
+        height: 560,
+    });
+    let monitors = panel.available_monitors().unwrap_or_default();
+    let monitor = point
+        .and_then(|(x, y)| {
+            monitors.into_iter().find(|monitor| {
+                let pos = monitor.position();
+                let msize = monitor.size();
+                x >= pos.x
+                    && x < pos.x + msize.width as i32
+                    && y >= pos.y
+                    && y < pos.y + msize.height as i32
+            })
+        })
+        .or_else(|| panel.primary_monitor().ok().flatten());
+    let Some(monitor) = monitor else {
         let _ = panel.center();
         return;
     };
-    let size = panel.outer_size().unwrap_or(tauri::PhysicalSize {
-        width: 470,
-        height: 520,
-    });
-    let mut x = cx - (size.width as i32) / 2;
-    let mut y = cy + 16;
-    if let Ok(Some(monitor)) = panel.primary_monitor() {
-        let mpos = monitor.position();
-        let msize = monitor.size();
-        let max_x = mpos.x + msize.width as i32 - size.width as i32;
-        let max_y = mpos.y + msize.height as i32 - size.height as i32;
-        x = x.clamp(mpos.x, max_x.max(mpos.x));
-        y = y.clamp(mpos.y, max_y.max(mpos.y));
-    }
+    let pos = monitor.position();
+    let msize = monitor.size();
+    let max_x = pos.x + msize.width as i32 - size.width as i32;
+    let max_y = pos.y + msize.height as i32 - size.height as i32;
+    let x = (pos.x + (msize.width as i32 - size.width as i32) / 2).clamp(pos.x, max_x.max(pos.x));
+    let y =
+        (pos.y + (msize.height as i32 - size.height as i32) / 2).clamp(pos.y, max_y.max(pos.y));
     let _ = panel.set_position(PhysicalPosition::new(x, y));
+}
+
+fn panel_tray_label(app: &AppHandle) -> String {
+    let label = app
+        .try_state::<AppState>()
+        .map(|state| hotkey_label(&active_hotkeys(&state).0))
+        .unwrap_or_else(|| "Ctrl+U".to_string());
+    format!("Panel cepat ({label})")
+}
+
+fn update_tray_panel_label(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        let item = state
+            .tray_panel_item
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(item) = item.as_ref() {
+            let _ = item.set_text(panel_tray_label(app));
+        }
+    }
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "tray-open", "Buka Blitzeur", true, None::<&str>)?;
-    let panel_item =
-        MenuItem::with_id(app, "tray-panel", "Panel cepat (Ctrl+U)", true, None::<&str>)?;
+    let panel_item = MenuItem::with_id(app, "tray-panel", panel_tray_label(app), true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "tray-quit", "Keluar", true, None::<&str>)?;
     let menu = MenuBuilder::new(app)
         .item(&open_item)
@@ -283,10 +1046,17 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         builder = builder.icon(icon.clone());
     }
     builder.build(app)?;
+    // Simpan item panel supaya labelnya bisa mengikuti hotkey aktif.
+    if let Some(state) = app.try_state::<AppState>() {
+        *state
+            .tray_panel_item
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(panel_item);
+    }
     Ok(())
 }
 
-fn handle_ctrl_o(app: &AppHandle) {
+fn handle_last_hotkey(app: &AppHandle) {
     // Kalau panel sedang terbuka, jendela foreground adalah panel itu
     // sendiri; pakai tujuan yang dicatat saat panel dibuka.
     let panel_visible = app
@@ -313,9 +1083,13 @@ fn handle_ctrl_o(app: &AppHandle) {
             start_paste(app.clone(), item.id, target);
         }
         Ok(None) => {
+            let panel_label = app
+                .try_state::<AppState>()
+                .map(|state| hotkey_label(&active_hotkeys(&state).0))
+                .unwrap_or_else(|| "Ctrl+U".to_string());
             set_pending(
                 app,
-                "Belum ada templat yang pernah ditempel. Tekan Ctrl+U untuk memilih.".to_string(),
+                format!("Belum ada templat yang pernah ditempel. Tekan {panel_label} untuk memilih."),
             );
             show_panel(app, true);
         }
@@ -324,6 +1098,48 @@ fn handle_ctrl_o(app: &AppHandle) {
             show_panel(app, true);
         }
     }
+}
+
+/// Daftarkan hotkey dari pengaturan saat aplikasi jalan. Bila gagal
+/// (dipakai aplikasi lain), coba bawaan dan catat pesan untuk panel.
+/// Mengembalikan hotkey yang dianggap aktif.
+fn register_with_fallback(
+    app: &AppHandle,
+    configured: Shortcut,
+    fallback: Shortcut,
+    setting_key: &str,
+    name: &str,
+    avoid: Option<Shortcut>,
+    messages: &mut Vec<String>,
+) -> Shortcut {
+    let conflicts = |candidate: &Shortcut| {
+        avoid
+            .as_ref()
+            .is_some_and(|other| same_shortcut(candidate, other))
+    };
+    if !conflicts(&configured) && try_register(app, configured.clone()).is_ok() {
+        return configured;
+    }
+    if !same_shortcut(&configured, &fallback)
+        && !conflicts(&fallback)
+        && try_register(app, fallback.clone()).is_ok()
+    {
+        messages.push(format!(
+            "Hotkey {name} {} tidak bisa didaftarkan, mungkin dipakai aplikasi lain. Dipakai bawaan {}.",
+            hotkey_label(&configured),
+            hotkey_label(&fallback)
+        ));
+        if let Some(state) = app.try_state::<AppState>() {
+            let db = lock_db(&state);
+            let _ = db::set_setting(&db, setting_key, &canonical_hotkey(&fallback));
+        }
+        return fallback;
+    }
+    messages.push(format!(
+        "Hotkey {name} {} tidak bisa didaftarkan, mungkin dipakai aplikasi lain. Ganti lewat Pengaturan, atau buka panel dari menu tray.",
+        hotkey_label(&configured)
+    ));
+    configured
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -337,17 +1153,17 @@ pub fn run() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
-                    use tauri_plugin_global_shortcut::{Code, Modifiers, ShortcutState};
                     if event.state() != ShortcutState::Pressed {
                         return;
                     }
-                    if shortcut.mods != Modifiers::CONTROL {
+                    let Some(state) = app.try_state::<AppState>() else {
                         return;
-                    }
-                    match shortcut.key {
-                        Code::KeyU => toggle_panel(app),
-                        Code::KeyO => handle_ctrl_o(app),
-                        _ => {}
+                    };
+                    let (panel_hotkey, last_hotkey) = active_hotkeys(&state);
+                    if same_shortcut(shortcut, &panel_hotkey) {
+                        toggle_panel(app);
+                    } else if same_shortcut(shortcut, &last_hotkey) {
+                        handle_last_hotkey(app);
                     }
                 })
                 .build(),
@@ -363,7 +1179,22 @@ pub fn run() {
             hide_panel,
             open_main,
             copy_item,
-            paste_item
+            paste_item,
+            get_settings,
+            save_window_size,
+            save_panel_list_width,
+            set_hotkey,
+            reset_hotkeys,
+            set_history_enabled,
+            set_history_paused,
+            list_history,
+            get_history_preview,
+            paste_history,
+            copy_history,
+            toggle_history_pin,
+            delete_history,
+            clear_history,
+            start_resize
         ])
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
@@ -401,29 +1232,57 @@ pub fn run() {
                 target: Mutex::new(None),
                 pending_message: Mutex::new(None),
                 panel_shown_at: Mutex::new(None),
+                hotkeys: Mutex::new((default_panel_shortcut(), default_last_shortcut())),
+                tray_panel_item: Mutex::new(None),
             });
 
-            build_tray(app.handle())?;
-
-            {
-                use tauri_plugin_global_shortcut::{
-                    Code, GlobalShortcutExt, Modifiers, Shortcut,
-                };
-                let shortcuts = [
-                    Shortcut::new(Some(Modifiers::CONTROL), Code::KeyU),
-                    Shortcut::new(Some(Modifiers::CONTROL), Code::KeyO),
-                ];
-                if let Err(e) = app.handle().global_shortcut().register_multiple(shortcuts) {
-                    // Kemungkinan Ctrl+U/Ctrl+O sudah dipakai aplikasi
-                    // lain. Aplikasi tetap jalan lewat tray.
-                    set_pending(
-                        app.handle(),
-                        format!(
-                            "Hotkey Ctrl+U atau Ctrl+O tidak bisa didaftarkan, mungkin dipakai aplikasi lain. ({e})"
-                        ),
-                    );
-                }
+            // Terapkan ukuran tersimpan dan daftarkan hotkey dari
+            // pengaturan, dengan bawaan sebagai cadangan.
+            let settings = {
+                let state = app.state::<AppState>();
+                let db = lock_db(&state);
+                load_settings(&db)
+            };
+            if let Some(panel) = app.get_webview_window("panel") {
+                let _ = panel.set_size(LogicalSize::new(settings.panel_width, settings.panel_height));
             }
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.set_size(LogicalSize::new(settings.main_width, settings.main_height));
+            }
+            let configured_panel =
+                parse_hotkey(&settings.hotkey_panel).unwrap_or_else(|_| default_panel_shortcut());
+            let configured_last =
+                parse_hotkey(&settings.hotkey_last).unwrap_or_else(|_| default_last_shortcut());
+            let mut messages: Vec<String> = Vec::new();
+            let panel_active = register_with_fallback(
+                app.handle(),
+                configured_panel,
+                default_panel_shortcut(),
+                "hotkey_panel",
+                "panel cepat",
+                None,
+                &mut messages,
+            );
+            let last_active = register_with_fallback(
+                app.handle(),
+                configured_last,
+                default_last_shortcut(),
+                "hotkey_last",
+                "item terakhir",
+                Some(panel_active.clone()),
+                &mut messages,
+            );
+            {
+                let state = app.state::<AppState>();
+                *state.hotkeys.lock().unwrap_or_else(|e| e.into_inner()) =
+                    (panel_active, last_active);
+            }
+            if !messages.is_empty() {
+                set_pending(app.handle(), messages.join(" "));
+            }
+
+            build_tray(app.handle())?;
+            clipboard::start_clipboard_watcher(app.handle().clone());
 
             if first_run {
                 show_main(app.handle());
@@ -432,4 +1291,115 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("gagal menjalankan Blitzeur");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_hotkey_valid_combinations() {
+        let shortcut = parse_hotkey("ctrl+u").expect("ctrl+u");
+        assert_eq!(shortcut.mods, Modifiers::CONTROL);
+        assert_eq!(shortcut.key, Code::KeyU);
+
+        let shortcut = parse_hotkey("ctrl+alt+shift+super+f5").expect("empat modifier");
+        assert!(shortcut.mods.contains(Modifiers::CONTROL));
+        assert!(shortcut.mods.contains(Modifiers::ALT));
+        assert!(shortcut.mods.contains(Modifiers::SHIFT));
+        assert!(shortcut.mods.contains(Modifiers::SUPER));
+        assert_eq!(shortcut.key, Code::F5);
+
+        let shortcut = parse_hotkey("alt+arrowleft").expect("panah");
+        assert_eq!(shortcut.key, Code::ArrowLeft);
+        let shortcut = parse_hotkey("ctrl+9").expect("angka");
+        assert_eq!(shortcut.key, Code::Digit9);
+    }
+
+    #[test]
+    fn parse_hotkey_requires_modifier() {
+        assert!(parse_hotkey("u").is_err());
+        assert!(parse_hotkey("f5").is_err());
+        assert!(parse_hotkey("space").is_err());
+    }
+
+    #[test]
+    fn parse_hotkey_rejects_unknown_and_malformed() {
+        assert!(parse_hotkey("ctrl+banana").is_err());
+        assert!(parse_hotkey("").is_err());
+        assert!(parse_hotkey("ctrl+").is_err());
+        assert!(parse_hotkey("ctrl").is_err());
+        assert!(parse_hotkey("ctrl+ctrl+u").is_err());
+        assert!(parse_hotkey("ctrl+u+o").is_err());
+        assert!(parse_hotkey("hyper+u").is_err());
+    }
+
+    #[test]
+    fn hotkey_label_and_canonical_form() {
+        let shortcut = parse_hotkey("ctrl+alt+u").expect("parse");
+        assert_eq!(hotkey_label(&shortcut), "Ctrl+Alt+U");
+        assert_eq!(canonical_hotkey(&shortcut), "ctrl+alt+u");
+
+        // Urutan modifier dari UI dirapikan ke bentuk kanonis.
+        let shortcut = parse_hotkey("shift+super+ctrl+space").expect("parse");
+        assert_eq!(canonical_hotkey(&shortcut), "ctrl+shift+super+space");
+        assert_eq!(hotkey_label(&shortcut), "Ctrl+Shift+Win+Spasi");
+
+        let shortcut = parse_hotkey("ctrl+arrowup").expect("parse");
+        assert_eq!(hotkey_label(&shortcut), "Ctrl+Panah Atas");
+    }
+
+    #[test]
+    fn settings_defaults_and_roundtrip() {
+        let conn = rusqlite::Connection::open_in_memory().expect("in-memory");
+        let (fts, _) = db::init(&conn).expect("init");
+        let database = db::Db { conn, fts };
+
+        let settings = load_settings(&database);
+        assert_eq!(settings.panel_width, 860.0);
+        assert_eq!(settings.panel_height, 560.0);
+        assert_eq!(settings.main_width, 1020.0);
+        assert_eq!(settings.main_height, 680.0);
+        assert_eq!(settings.panel_list_width, 340.0);
+        assert_eq!(settings.hotkey_panel, "ctrl+u");
+        assert_eq!(settings.hotkey_last, "ctrl+o");
+        assert!(settings.history_enabled);
+        assert!(!settings.history_paused);
+
+        db::set_setting(&database, "panel_width", "900").expect("lebar panel");
+        db::set_setting(&database, "panel_height", "100").expect("tinggi panel");
+        db::set_setting(&database, "main_width", "99999").expect("lebar utama");
+        db::set_setting(&database, "panel_list_width", "50").expect("lebar daftar");
+        db::set_setting(&database, "hotkey_panel", "alt+ctrl+u").expect("hotkey panel");
+        db::set_setting(&database, "hotkey_last", "bukan-hotkey").expect("hotkey rusak");
+        db::set_setting(&database, "history_enabled", "0").expect("riwayat mati");
+        db::set_setting(&database, "history_paused", "1").expect("riwayat jeda");
+
+        let settings = load_settings(&database);
+        assert_eq!(settings.panel_width, 900.0);
+        // Di bawah minimum panel 420x360 dijepit.
+        assert_eq!(settings.panel_height, 360.0);
+        // Di atas maksimum wajar dijepit.
+        assert_eq!(settings.main_width, 4000.0);
+        assert_eq!(settings.panel_list_width, 220.0);
+        // Hotkey dirapikan ke bentuk kanonis; yang rusak kembali bawaan.
+        assert_eq!(settings.hotkey_panel, "ctrl+alt+u");
+        assert_eq!(settings.hotkey_last, "ctrl+o");
+        assert!(!settings.history_enabled);
+        assert!(settings.history_paused);
+    }
+
+    #[test]
+    fn clamp_window_size_bounds() {
+        assert_eq!(clamp_window_size("panel", 100.0, 100.0), Some((420.0, 360.0)));
+        assert_eq!(clamp_window_size("main", 100.0, 100.0), Some((760.0, 520.0)));
+        assert_eq!(
+            clamp_window_size("panel", 9000.0, 9000.0),
+            Some((4000.0, 4000.0))
+        );
+        assert_eq!(clamp_window_size("lain", 800.0, 600.0), None);
+        assert_eq!(clamp_panel_list_width(100.0), 220.0);
+        assert_eq!(clamp_panel_list_width(2000.0), 900.0);
+        assert_eq!(clamp_panel_list_width(340.0), 340.0);
+    }
 }
