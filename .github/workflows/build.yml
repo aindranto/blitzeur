@@ -4,7 +4,7 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -31,3 +31,12 @@ jobs:
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/blitzeur.exe
           if-no-files-found: error
+      - name: Publish GitHub Release v0.1.0 (manual run only)
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp src-tauri/target/release/blitzeur.exe Blitzeur-portable.exe
+          gh release view v0.1.0 >/dev/null 2>&1 || gh release create v0.1.0 --title "Blitzeur v0.1.0" --notes "Versi pertama Blitzeur: Quick Panel Ctrl+U, Enter tempel, Ctrl+O tempel item terakhir, kelola templat di jendela utama. Unduh installer atau versi portable di bawah."
+          gh release upload v0.1.0 src-tauri/target/release/bundle/nsis/*.exe Blitzeur-portable.exe --clobber
