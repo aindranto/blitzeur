@@ -59,10 +59,10 @@ Dan `%ExTime(###c)%` sendirian menempelkan tanda persen diikuti tanggal-jam seka
 
 ### Kode format ExTime
 
-Nama hari dan bulan selalu Bahasa Indonesia.
+Nama hari dan bulan mengikuti bahasa antarmuka yang dipilih di Pengaturan, Indonesia atau English.
 
-- `#a` nama hari pendek, `#A` nama hari lengkap (Minggu sampai Sabtu)
-- `#b` nama bulan pendek, `#B` nama bulan lengkap (Januari sampai Desember)
+- `#a` nama hari pendek, `#A` nama hari lengkap (Minggu sampai Sabtu, atau Sunday sampai Saturday)
+- `#b` nama bulan pendek, `#B` nama bulan lengkap (Januari sampai Desember, atau January sampai December)
 - `#c` tanggal-jam lengkap, bentuknya `20/12/2026 13:48:42`
 - `#d` tanggal, `#m` bulan angka, `#y` tahun dua digit, `#Y` tahun empat digit
 - `#H` jam 24, `#I` jam 12, `#M` menit, `#S` detik, `#p` AM/PM
@@ -90,8 +90,8 @@ Urutan templat dijalankan berurutan: teks ditempel lewat clipboard, Print diketi
 Blitzeur mencatat teks dan gambar yang kamu salin, termasuk screenshot misalnya dari Win+Shift+S, supaya bisa ditempel ulang dari panel. Pencatatan menyala sejak pertama kali jalan.
 
 - Batasnya 200 teks dan 50 gambar. Lewat batas itu, yang paling lama terhapus otomatis, kecuali item yang disematkan.
+- Daftar riwayat tampil 20 entri biasa dulu di panel dan jendela utama, termasuk saat mencari. Tombol **Muat lebih banyak** menambah 20 berikutnya sampai habis. Entri disematkan selalu tampil penuh di atas dan di luar hitungan 20.
 - Gambar di atas 10 MB tidak dicatat. File yang disalin dari Explorer juga tidak dicatat.
-- Teks yang terlihat seperti sandi atau token disamarkan di daftar dan tidak ditampilkan otomatis.
 - Di jendela utama ada halaman Riwayat untuk melihat, menyematkan, menghapus satu item, atau membersihkan yang tidak disematkan.
 - Tombol jeda ada di kaki panel, halaman Riwayat, dan Pengaturan. Mematikan pencatatan total ada di Pengaturan. Saat jeda atau mati, tidak ada yang dicatat.
 - Menempel gambar dari riwayat: buka panel, pilih gambarnya (pratinjaunya tampil di samping), tekan Enter. Gambar ditulis ke clipboard lalu ditempel ke aplikasi tujuan, sama seperti menempel teks.
@@ -105,7 +105,11 @@ Ctrl+U untuk panel dan Ctrl+O untuk tempel item terakhir adalah bawaan. Keduanya
 
 Sebelum panel dibuka, Blitzeur mencatat jendela yang sedang aktif. Saat Enter ditekan, panel disembunyikan, fokus dikembalikan ke jendela tujuan, isi item ditulis ke clipboard, lalu Ctrl+V dikirim. Sesudahnya clipboard lama dipulihkan, baik isinya teks maupun gambar, selama tidak ada aplikasi lain yang menulis clipboard di tengah jalan. Tempelan dari Blitzeur sendiri tidak ikut tercatat sebagai riwayat baru. Untuk templat bermakro, clipboard lama dibaca sebelum urutan dimulai, jadi `%Clip()%` mengambil clipboard asli pengguna.
 
-## Keterbatasan v0.4
+## Bahasa
+
+Antarmuka tersedia dalam Bahasa Indonesia dan English. Ganti di Pengaturan jendela utama; berlaku langsung di panel, jendela utama, menu tray, pesan, dan nama hari/bulan makro `%ExTime%`. Bawaan pertama kali Bahasa Indonesia.
+
+## Keterbatasan v0.5
 
 - Belum ada singkatan otomatis, teks berformat (RTF), kamus substitusi, atau impor data dari aplikasi lain.
 - Riwayat hanya mencatat teks dan gambar. File dari Explorer tidak dicatat, dan gambar di atas 10 MB dilewati.
@@ -131,6 +135,10 @@ Teknologi: Tauri 2 dengan WebView2, inti Rust, SQLite dengan WAL dan pencarian F
 
 ## Versi
 
+0.5.0: penandaan teks sensitif dihapus total, daftar riwayat tampil 20 dulu dengan tombol Muat lebih banyak (disematkan di luar hitungan), dan antarmuka dua bahasa Indonesia/English termasuk nama hari/bulan makro.
+
+0.4.2: penandaan teks sensitif dihapus total. Daftar dan pratinjau riwayat menampilkan isi apa adanya, tautan panjang tidak lagi salah ditandai. Kendali keamanan ada di pengguna: jeda atau matikan pencatatan, dan hapus riwayat.
+
 0.4.1: perbaikan klik mouse di panel yang hilang karena daftar digambar ulang saat hover, dan salinan dari Excel atau aplikasi kantor lain tercatat sebagai teks, bukan gambar sel. Gambar hanya dicatat bila clipboard tidak membawa teks, seperti screenshot.
 
 0.4.0: daftar tree folder di panel dan jendela utama dengan keadaan buka-tutup yang diingat, riwayat clipboard sebagai cabang sendiri, pencarian tetap datar, dan seret ukuran panel dihitung dari acuan titik tekan awal supaya tidak melonjak.
@@ -140,3 +148,157 @@ Teknologi: Tauri 2 dengan WebView2, inti Rust, SQLite dengan WAL dan pencarian F
 0.2.0 sebelumnya: panel selalu di tengah layar dan bisa diubah ukurannya, pratinjau samping, riwayat clipboard teks dan gambar, hotkey bisa diganti, dan clipboard lama teks maupun gambar dipulihkan sesudah menempel.
 
 0.1.0: versi pertama dengan panel cepat, jendela kelola, folder, sematkan, dan pencarian.
+
+
+---
+
+# Blitzeur (English)
+
+Fast text templates for Windows, plus clipboard history and template macros. Press **Ctrl+U** in any app, search for a template or history item, press **Enter**, and its content goes straight into the active app.
+
+Blitzeur lives in the tray. All data is stored locally on your own computer, in an SQLite database in the app data folder. There is no account and no network connection.
+
+## How to use
+
+- **Ctrl+U** opens and closes the quick panel. The panel always appears in the center of the screen where the target app is, and its size can be dragged from the edges or corners following the mouse. The last size is remembered, the position is not: every time it opens, the panel returns to the center.
+- The panel list is a tree: folders open and close, templates indent inside them, pinned templates gather in the Pinned branch at the top, and clipboard history is its own branch at the bottom. Folder open/closed state is remembered and shared between the panel and the main window. Up and down arrows choose a row, right arrow opens a folder or moves into it, left arrow closes a folder or moves up to it, Enter on a folder toggles it and Enter on a template pastes. A selected folder shows a summary of its contents in the side preview.
+- Type to search templates and text history. While searching, the list becomes flat search results, including the contents of closed folders. Clearing the search returns to the tree.
+- The full content of the selected item shows as a preview beside the list. For macro templates, the preview shows the processed result, not the formula. If the panel is dragged narrow, the preview moves below the list. The list column width can be dragged and is remembered.
+- **Enter** pastes the selected item into the target app.
+- **1 to 9** pastes the row with that badge number while the search box is empty. Badges are only for visible template and history rows; folder rows have no number. **Alt+1 to Alt+9** works whenever the panel is open.
+- **Ctrl+C** copies the processed result of the selected item to the clipboard only, without pasting and without running macro actions.
+- **Esc** closes the panel, or cancels a macro choice/confirmation step.
+- **Ctrl+O** pastes the last used template again. If that template contains a list choice or an open command, the panel opens to choose or confirm.
+- The **Manage** button in the panel, or clicking the tray icon, opens the main window to add, edit, and delete folders and templates. The template list in the main window is also a folder tree that opens and closes; searching there stays flat. Pinned templates always show in the Pinned branch at the top of the panel. The main window size can also be changed and is remembered.
+- Closing the main window only hides Blitzeur to the tray. Quit completely from the tray menu.
+
+On first run, Blitzeur fills in a few sample templates labeled "Contoh:" so you can try it right away. Those samples are safe to delete.
+
+## Template macros
+
+Template content may contain macros shaped `%Name(content)%`. Macros are processed when pasting, can nest, and the preview in the panel and editor shows the processed result. The editor has an **Insert macro** button with a list of choices, so the syntax does not need memorizing. Unknown macros are pasted as-is and marked in the preview.
+
+| Macro | Function |
+|---|---|
+| `%ExTime(format)%` | Current date and time in a free format |
+| `%List(...)%` | Choose one line when pasting; choices show processed in the panel |
+| `%RandomFromList(...)%` | One random line from a list |
+| `%RandomNumber(x,y)%` | Random number from x to y, both included |
+| `%Clip()%`, `%Clip(x)%` | Current clipboard content, or text history entry x (1 is newest) |
+| `%ClipAsPlainText()%` | Same as Clip, always plain text |
+| `%Print(text)%` | Type text per character, for fields that reject pasting |
+| `%Control(...)%` | Press control keys and pause |
+| `%Open(target)%` | Open a file, web address, or program, always asks for confirmation |
+| `%Env(NAME)%` | Environment variable value, empty when missing |
+| `%Remark(...)%` | Comment, not pasted |
+
+The names ExTime, List, RandomFromList, RandomNumber, Env, and Remark are case-sensitive. Control, Print, Open, and Clip are not.
+
+Example of one template for choosing a date format when pasting:
+
+```
+%List(
+%ExTime(#x)%
+%ExTime(#H:#M)%
+%ExTime(#X)%
+%ExTime(#c)%
+%ExTime(###x)%
+%ExTime(###c)%
+%ExTime(#A)%
+%ExTime(#d #B #Y)%
+)%
+```
+
+And `%ExTime(###c)%` alone pastes a percent sign followed by the current date and time.
+
+### ExTime format codes
+
+Day and month names follow the interface language chosen in Settings, Indonesian or English.
+
+- `#a` short day name, `#A` full day name (Sunday to Saturday, or Minggu to Sabtu)
+- `#b` short month name, `#B` full month name (January to December, or Januari to Desember)
+- `#c` full date and time, shaped `20/12/2026 13:48:42`
+- `#d` day, `#m` month number, `#y` two-digit year, `#Y` four-digit year
+- `#H` 24-hour, `#I` 12-hour, `#M` minute, `#S` second, `#p` AM/PM
+- `#x` date only (`20/12/2026`), `#X` time only (`13:48:42`)
+- `#j` day of year, `#U` and `#W` week of year (Sunday start and Monday start), `#w` weekday number (0 = Sunday)
+- `#z` and `#Z` time zone: WIB, WITA, or WIT when the offset matches, otherwise the shape `UTC+01:00`
+- `##` percent sign, `\#` hash sign
+- Day shift before the format: `%ExTime(+1d;#A, #d #B #Y)%` tomorrow's date, `%ExTime(+-1d;#x)%` yesterday's date, `%ExTime(+7d;#c)%` one week later
+
+### Control and Open
+
+The content of `%Control(...)%` is tokens separated by spaces, semicolons, or new lines:
+
+- Key names: `TAB`, `ENTER`, `ESC`, `SPACE`, `BACKSPACE`, `DELETE`, `INSERT`, `HOME`, `END`, `PAGEUP`, `PAGEDOWN`, arrows (`UP`, `DOWN`, `LEFT`, `RIGHT`), `PRINTSCREEN`, `F1` to `F12`, or one letter/digit.
+- Combinations with modifiers use underscore or plus: `%Control(ctrl_o)%`, `%Control(alt+TAB)%`, `%Control(ctrl_shift_v)%`. Known modifiers: ctrl, alt, shift, win.
+- A pause is written `@milliseconds`, for example `%Control(@500)%`, and may attach before a combination like the old shape `%Control(@1000_ctrl_v)%`.
+- Limits: one pause at most 5 seconds, total pauses in one template at most 10 seconds, and the whole paste sequence is stopped after 20 seconds.
+
+`%Open(target)%` opens the target through the Windows shell. The old shape `%Open(target|verb|...|seconds)%` is also accepted; only the target is used. Before anything runs, the panel shows the exact target and asks for confirmation. Cancelling means nothing is opened and nothing is pasted. Confirmation is asked every time, never remembered.
+
+A template sequence runs in order: text is pasted through the clipboard, Print is typed, Control presses keys, Open opens the target, then the next segment continues. The administrator-app check applies before the sequence starts. Copying with Ctrl+C runs no actions: text and Print content are copied as text, Control and Open are skipped, and List is still asked first.
+
+## Clipboard history
+
+Blitzeur records text and images you copy, including screenshots such as from Win+Shift+S, so they can be pasted again from the panel. Recording is on from the first run.
+
+- The limit is 200 texts and 50 images. Past that, the oldest are deleted automatically, except pinned items.
+- The history list shows 20 regular entries first in the panel and main window, including while searching. The **Load more** button adds the next 20 until exhausted. Pinned entries always show in full at the top, outside the count of 20.
+- Images over 10 MB are not recorded. Files copied from Explorer are not recorded either.
+- The main window has a History page to view, pin, delete one item, or clear the unpinned ones.
+- The pause button is in the panel footer, the History page, and Settings. Turning recording off completely is in Settings. While paused or off, nothing is recorded.
+- Pasting an image from history: open the panel, choose the image (its preview shows beside the list), press Enter. The image is written to the clipboard and pasted into the target app, just like pasting text.
+- History exists only on your own computer and its database is not encrypted yet. Anyone who can open the app data folder can read its contents, so use pause or turn recording off when copying sensitive things.
+
+## Hotkeys can be changed
+
+Ctrl+U for the panel and Ctrl+O for pasting the last item are the defaults. Both can be changed in the main window Settings: click the field, press the new key combination, then save. The combination must use a modifier such as Ctrl, Alt, Shift, or Win. If the new combination is already used by another app, saving fails with a clear message and the old hotkey keeps working. There is a button to restore the defaults.
+
+## Language
+
+The interface is available in Indonesian and English. Change it in the main window Settings; it applies immediately in the panel, main window, tray menu, messages, and `%ExTime%` macro day/month names. The first-run default is Indonesian.
+
+## How pasting works
+
+Before the panel opens, Blitzeur records the active window. When Enter is pressed, the panel hides, focus returns to the target window, the item content is written to the clipboard, then Ctrl+V is sent. Afterwards the old clipboard is restored, whether it held text or an image, as long as no other app wrote to the clipboard in between. Blitzeur's own pastes are not recorded as new history. For macro templates, the old clipboard is read before the sequence starts, so `%Clip()%` takes the user's original clipboard.
+
+## Limitations of v0.5
+
+- No automatic abbreviations, formatted text (RTF), substitution dictionary, or import from other apps yet.
+- History only records text and images. Files from Explorer are not recorded, and images over 10 MB are skipped.
+- The local database is not encrypted yet, including the clipboard history inside it.
+- Apps running as administrator cannot be pasted into, because Windows blocks it. Blitzeur shows a clear message and the item can still be copied and pasted manually.
+- Open and Control macros run real actions on the computer. Open always asks for confirmation, but templates you create yourself remain your responsibility.
+- The installer is not signed yet, so Windows SmartScreen may show a warning on first install.
+
+## Build from source
+
+Needs Node.js 22 and stable Rust on Windows.
+
+```powershell
+npm ci
+npx tauri icon src-tauri/icons/icon.png
+cargo test --manifest-path src-tauri/Cargo.toml
+npx tauri build --bundles nsis
+```
+
+The result is an NSIS installer in `src-tauri/target/release/bundle/nsis/` and a portable exe in `src-tauri/target/release/blitzeur.exe`.
+
+Technology: Tauri 2 with WebView2, a Rust core, SQLite with WAL and FTS5 search. The interface is plain HTML/CSS/JS without a framework.
+
+## Versions
+
+0.5.0: sensitive-text marking removed completely, the history list shows 20 first with a Load more button (pinned outside the count), and a bilingual Indonesian/English interface including macro day/month names.
+
+0.4.2: sensitive-text marking removed completely. The history list and preview show content as-is; long links are no longer wrongly marked. Security control stays with the user: pause or turn off recording, and delete history.
+
+0.4.1: fixed panel mouse clicks lost because the list was redrawn on hover, and copies from Excel or other office apps are recorded as text, not a cell image. Images are only recorded when the clipboard carries no text, such as screenshots.
+
+0.4.0: folder tree list in the panel and main window with remembered open/closed state, clipboard history as its own branch, searching stays flat, and panel resize dragging is computed from the initial press anchor so it does not jump.
+
+0.3.0: complete template macros except the substitution dictionary, processed-result preview in the panel and editor, List choice and Open confirmation steps in the panel, and an insert-macro button in the editor.
+
+0.2.0 before that: the panel always centers on screen and can be resized, side preview, text and image clipboard history, changeable hotkeys, and the old text or image clipboard is restored after pasting.
+
+0.1.0: the first version with the quick panel, manage window, folders, pinning, and search.

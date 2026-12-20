@@ -2,6 +2,9 @@
 // lewat __TAURI_INTERNALS__ dan hanya perintah terdaftar yang bisa
 // dipanggil. Helper tampilan bersama panel dan jendela utama juga di sini.
 window.BZ = {
+  t: window.BZI18N.t,
+  setLanguage: window.BZI18N.setLanguage,
+  language: window.BZI18N.language,
   invoke(cmd, args) {
     return window.__TAURI_INTERNALS__.invoke(cmd, args || {});
   },
@@ -10,32 +13,30 @@ window.BZ = {
   relTime(epochSec) {
     if (!epochSec) return "";
     var diff = Math.floor(Date.now() / 1000) - epochSec;
-    if (diff < 60) return "baru saja";
-    if (diff < 3600) return Math.floor(diff / 60) + " mnt lalu";
-    if (diff < 86400) return Math.floor(diff / 3600) + " jam lalu";
-    if (diff < 7 * 86400) return Math.floor(diff / 86400) + " hari lalu";
-    return new Date(epochSec * 1000).toLocaleDateString("id-ID", {
+    if (diff < 60) return window.BZ.t("justNow");
+    if (diff < 3600) return window.BZ.t("minutesAgo", { count: Math.floor(diff / 60) });
+    if (diff < 86400) return window.BZ.t("hoursAgo", { count: Math.floor(diff / 3600) });
+    if (diff < 7 * 86400) return window.BZ.t("daysAgo", { count: Math.floor(diff / 86400) });
+    return new Date(epochSec * 1000).toLocaleDateString(window.BZ.language() === "en" ? "en-GB" : "id-ID", {
       day: "numeric", month: "short", year: "numeric",
     });
   },
 
   fullTime(epochSec) {
     if (!epochSec) return "";
-    return new Date(epochSec * 1000).toLocaleString("id-ID", {
+    return new Date(epochSec * 1000).toLocaleString(window.BZ.language() === "en" ? "en-GB" : "id-ID", {
       day: "numeric", month: "short", year: "numeric",
       hour: "2-digit", minute: "2-digit",
     });
   },
 
-  // Label baris riwayat. Entri sensitif tidak pernah menampilkan
-  // preview mentahnya di daftar, apa pun isi preview dari Rust.
+  // Label baris riwayat: isi apa adanya.
   historyLabel(h) {
-    if (h.sensitive) return "Teks sensitif";
     if (h.preview) return h.preview;
     if (h.kind === "image") {
-      return "Gambar" + (h.width && h.height ? " " + h.width + "x" + h.height : "");
+      return window.BZ.t("image") + (h.width && h.height ? " " + h.width + "x" + h.height : "");
     }
-    return "(kosong)";
+    return window.BZ.t("empty");
   },
 
   // ---------- tree folder (panel dan jendela utama) ----------
@@ -60,7 +61,7 @@ window.BZ = {
     var pinned = items.filter(function (i) { return i.pinned; });
     if (pinned.length) {
       branches.push({
-        key: "pinned", kind: "pinned", label: "Disematkan", folderId: null,
+        key: "pinned", kind: "pinned", label: window.BZ.t("pinned"), folderId: null,
         children: pinned.map(function (i) { return itemEntry(i, "pinned"); }),
       });
     }
@@ -78,13 +79,13 @@ window.BZ = {
     });
     if (noFolder.length) {
       branches.push({
-        key: "none", kind: "none", label: "Tanpa folder", folderId: null,
+        key: "none", kind: "none", label: window.BZ.t("noFolder"), folderId: null,
         children: noFolder.map(function (i) { return itemEntry(i, "none"); }),
       });
     }
     if (histories) {
       branches.push({
-        key: "history", kind: "history", label: "Riwayat clipboard", folderId: null,
+        key: "history", kind: "history", label: window.BZ.t("historyBranch"), folderId: null,
         children: histories.map(function (hist) {
           return { type: "history", hist: hist, branchKey: "history" };
         }),
@@ -141,9 +142,11 @@ window.BZ = {
     if (!value) return "";
     var mods = { ctrl: "Ctrl", alt: "Alt", shift: "Shift", super: "Win" };
     var keys = {
-      space: "Space", enter: "Enter", tab: "Tab", escape: "Escape",
-      arrowup: "ArrowUp", arrowdown: "ArrowDown",
-      arrowleft: "ArrowLeft", arrowright: "ArrowRight",
+      space: window.BZ.language() === "en" ? "Space" : "Spasi", enter: "Enter", tab: "Tab", escape: "Escape",
+      arrowup: window.BZ.language() === "en" ? "Arrow Up" : "Panah Atas",
+      arrowdown: window.BZ.language() === "en" ? "Arrow Down" : "Panah Bawah",
+      arrowleft: window.BZ.language() === "en" ? "Arrow Left" : "Panah Kiri",
+      arrowright: window.BZ.language() === "en" ? "Arrow Right" : "Panah Kanan",
       home: "Home", end: "End", pageup: "PageUp", pagedown: "PageDown",
       insert: "Insert", delete: "Delete", backspace: "Backspace",
       minus: "-", equal: "=", comma: ",", period: ".", slash: "/",

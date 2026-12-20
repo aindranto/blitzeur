@@ -2,6 +2,7 @@
 // panah atau angka, Enter tempel. Pratinjau lengkap di kolom kanan.
 (function () {
   var invoke = window.BZ.invoke;
+  var t = window.BZ.t;
   var qEl = document.getElementById("q");
   var listEl = document.getElementById("list");
   var leftEl = document.getElementById("panel-left");
@@ -26,6 +27,9 @@
   var folders = [];
   var items = [];
   var histories = [];
+  var historyHasMore = false;
+  var historyNextOffset = 0;
+  var historyLoadingMore = false;
   var branches = [];
   // Cabang tree yang tertutup, key -> true. Tersimpan di setting
   // dan berbagi dengan jendela utama.
@@ -43,7 +47,6 @@
   var previewKey = null;
   var previewToken = 0;
   var previewCache = {};
-  var revealed = false;
 
   function showMessage(text) {
     if (text) {
@@ -56,8 +59,8 @@
   }
 
   function groupLabel(item) {
-    if (item.pinned) return "Disematkan";
-    return item.folder_name || "Tanpa folder";
+    if (item.pinned) return t("pinned");
+    return item.folder_name || t("noFolder");
   }
 
   function historyEnabled() {
@@ -66,26 +69,27 @@
 
   function updatePauseBtn() {
     if (!historyEnabled()) {
-      pauseBtn.textContent = "Riwayat mati";
+      pauseBtn.textContent = t("historyOff");
       pauseBtn.disabled = true;
       pauseBtn.className = "";
-      pauseBtn.title = "Pencatatan riwayat dimatikan. Nyalakan lewat Kelola, halaman Pengaturan.";
+      pauseBtn.title = t("historyOffTitle");
       return;
     }
     pauseBtn.disabled = false;
     if (settings.history_paused) {
-      pauseBtn.textContent = "Lanjutkan pencatatan";
+      pauseBtn.textContent = t("resumeRecording");
       pauseBtn.className = "paused";
-      pauseBtn.title = "Pencatatan sedang dijeda. Klik untuk melanjutkan.";
+      pauseBtn.title = t("pausedTitle");
     } else {
-      pauseBtn.textContent = "Jeda pencatatan";
+      pauseBtn.textContent = t("pauseRecording");
       pauseBtn.className = "";
-      pauseBtn.title = "Jeda pencatatan riwayat clipboard.";
+      pauseBtn.title = t("pauseTitle");
     }
   }
 
   function applySettings(s) {
     settings = s;
+    window.BZ.setLanguage(s && s.language);
     closedBranches = {};
     (s && s.tree_closed ? s.tree_closed : []).forEach(function (key) {
       closedBranches[key] = true;
@@ -97,7 +101,6 @@
   }
 
   function selectEntry(idx) {
-    if (idx !== selected) revealed = false;
     selected = idx;
   }
 
@@ -114,7 +117,7 @@
   }
 
   function isPasteable(entry) {
-    return !!entry && entry.type !== "branch";
+    return !!entry && entry.type !== "branch" && entry.type !== "loadmore";
   }
 
   // Susun ulang baris terlihat dari data terakhir. preserveKey
@@ -125,10 +128,14 @@
       branches = [];
       entries = items.map(function (item) { return { type: "item", item: item }; })
         .concat(histories.map(function (hist) { return { type: "history", hist: hist }; }));
+      if (historyHasMore) entries.push({ type: "loadmore", branchKey: "history" });
     } else {
       branches = window.BZ.buildTree(
         folders, items, historyEnabled() ? histories : null);
       entries = window.BZ.visibleRows(branches, closedBranches);
+      if (historyHasMore && historyEnabled() && !closedBranches.history) {
+        entries.push({ type: "loadmore", branchKey: "history" });
+      }
     }
     var idx = -1;
     if (preserveKey) {
@@ -143,7 +150,6 @@
       }
     }
     selected = entries.length ? Math.min(idx, entries.length - 1) : 0;
-    revealed = false;
     previewKey = null;
   }
 
@@ -162,11 +168,11 @@
       var empty = document.createElement("div");
       empty.className = "panel-empty";
       if (searching) {
-        empty.textContent = "Tidak ada templat atau riwayat yang cocok. Coba kata lain.";
+        empty.textContent = t("noMatch");
       } else if (historyEnabled()) {
-        empty.textContent = "Belum ada templat dan riwayat masih kosong. Tambah templat lewat Kelola, atau salin teks atau gambar untuk mengisi riwayat.";
+        empty.textContent = t("noTemplatesHistoryEmpty");
       } else {
-        empty.textContent = "Belum ada templat. Tambah lewat tombol Kelola.";
+        empty.textContent = t("noTemplates");
       }
       listEl.appendChild(empty);
       previewKey = null;
@@ -183,7 +189,7 @@
     var badge = 0; // badge 1-9 hanya untuk baris yang bisa ditempel
     entries.forEach(function (entry, idx) {
       if (searching) {
-        var group = entry.type === "item" ? groupLabel(entry.item) : "Riwayat clipboard";
+        var group = entry.type === "item" ? groupLabel(entry.item) : t("historyBranch");
         if (group !== lastGroup) {
           lastGroup = group;
           var sec = document.createElement("div");
@@ -226,10 +232,26 @@
           var note = document.createElement("div");
           note.className = "panel-empty small tree-note";
           note.textContent = settings && settings.history_paused
-            ? "Pencatatan sedang dijeda, jadi belum ada riwayat baru."
-            : "Belum ada riwayat. Teks dan gambar yang disalin akan muncul di sini.";
+            ? t("historyPausedEmpty")
+            : t("historyEmpty");
           listEl.appendChild(note);
         }
+        return;
+      }
+
+      if (entry.type === "loadmore") {
+        row.className = "panel-row panel-loadmore" + (searching ? "" : " tree-child") +
+          (idx === selected ? " sel" : "");
+        var more = document.createElement("span");
+        more.className = "nm";
+        more.textContent = t("loadMore");
+        row.appendChild(more);
+        row.addEventListener("mouseenter", function () { hoverSelect(idx); });
+        row.addEventListener("click", function () {
+          selectEntry(idx);
+          loadMoreHistory();
+        });
+        listEl.appendChild(row);
         return;
       }
 
@@ -254,7 +276,7 @@
         if (entry.item.pinned && entry.branchKey !== "pinned") {
           var pinTag = document.createElement("span");
           pinTag.className = "pin-tag";
-          pinTag.textContent = "disematkan";
+          pinTag.textContent = t("pinnedTag");
           row.appendChild(nm);
           row.appendChild(pinTag);
           nm = null;
@@ -265,7 +287,7 @@
         if (entry.hist.pinned) {
           var pin = document.createElement("span");
           pin.className = "pin-tag";
-          pin.textContent = "disematkan";
+          pin.textContent = t("pinnedTag");
           row.appendChild(nm);
           row.appendChild(pin);
           nm = null;
@@ -298,6 +320,18 @@
   function renderPreview() {
     var entry = entries[selected];
     if (!entry) return;
+    if (entry.type === "loadmore") {
+      if (previewKey === "loadmore") return;
+      previewKey = "loadmore";
+      previewToken++;
+      setPreviewHead(t("historyBranch"), "");
+      previewEl.innerHTML = "";
+      var moreNote = document.createElement("div");
+      moreNote.className = "preview-note";
+      moreNote.textContent = t("loadMore");
+      previewEl.appendChild(moreNote);
+      return;
+    }
     if (entry.type === "branch") {
       var branch = entry.branch;
       var bkey = "branch:" + branch.key + ":" + branch.children.length +
@@ -305,17 +339,17 @@
       if (bkey === previewKey) return;
       previewKey = bkey;
       previewToken++;
-      var unit = branch.kind === "history" ? "entri riwayat" : "templat";
+      var unit = branch.kind === "history" ? t("historyEntriesUnit") : t("templatesUnit");
       setPreviewHead(branch.label,
         branch.children.length + " " + unit +
-        (entry.open ? "" : " · tertutup"));
+        (entry.open ? "" : t("closedSuffix")));
       previewEl.innerHTML = "";
       if (branch.children.length === 0) {
         var bnote = document.createElement("div");
         bnote.className = "preview-note";
         bnote.textContent = branch.kind === "history"
-          ? "Belum ada riwayat. Teks dan gambar yang disalin akan muncul di sini."
-          : "Folder ini masih kosong. Tambah templat lewat Kelola.";
+          ? t("historyEmpty")
+          : t("folderEmptyManage");
         previewEl.appendChild(bnote);
       } else {
         branch.children.forEach(function (child) {
@@ -330,29 +364,28 @@
       var bhint = document.createElement("div");
       bhint.className = "preview-note";
       bhint.textContent = entry.open
-        ? "Enter atau panah kiri menutup cabang ini."
-        : "Enter atau panah kanan membuka cabang ini.";
+        ? t("branchCloseHint")
+        : t("branchOpenHint");
       previewEl.appendChild(bhint);
       previewEl.scrollTop = 0;
       return;
     }
     var key = entry.type + ":" +
-      (entry.type === "item" ? entry.item.id : entry.hist.id) +
-      (revealed ? ":r" : "");
+      (entry.type === "item" ? entry.item.id : entry.hist.id);
     if (key === previewKey) return;
     previewKey = key;
     var token = ++previewToken;
 
     if (entry.type === "item") {
       var item = entry.item;
-      var parts = [item.folder_name || "Tanpa folder"];
-      parts.push(item.use_count > 0 ? "dipakai " + item.use_count + "x" : "belum dipakai");
-      if (item.pinned) parts.push("disematkan");
+      var parts = [item.folder_name || t("noFolder")];
+      parts.push(item.use_count > 0 ? t("usedTimes", { count: item.use_count }) : t("neverUsed"));
+      if (item.pinned) parts.push(t("pinnedTag"));
       setPreviewHead(item.name, parts.join(" · "));
       previewEl.innerHTML = "";
       var loadingItem = document.createElement("div");
       loadingItem.className = "preview-note";
-      loadingItem.textContent = "Mengolah makro...";
+      loadingItem.textContent = t("processingMacro");
       previewEl.appendChild(loadingItem);
       // Pratinjau menampilkan hasil olahan makro, bukan rumusnya.
       setTimeout(function () {
@@ -368,20 +401,19 @@
             if (data.unknown && data.unknown.length) {
               var warn = document.createElement("div");
               warn.className = "preview-warn";
-              warn.textContent = "Makro tidak dikenal, ditempel apa adanya: " +
-                data.unknown.join(", ");
+              warn.textContent = t("unknownMacro", { names: data.unknown.join(", ") });
               previewEl.appendChild(warn);
             }
             if (data.has_list) {
               var note = document.createElement("div");
               note.className = "preview-note";
-              note.textContent = "Enter menampilkan pilihan untuk dipilih.";
+              note.textContent = t("enterShowsChoices");
               previewEl.appendChild(note);
             }
             if (data.open_targets && data.open_targets.length) {
               var note2 = document.createElement("div");
               note2.className = "preview-note";
-              note2.textContent = "Enter meminta konfirmasi sebelum membuka target.";
+              note2.textContent = t("enterAsksOpenConfirm");
               previewEl.appendChild(note2);
             }
             previewEl.scrollTop = 0;
@@ -405,7 +437,7 @@
     if (hist.kind === "image" && hist.width && hist.height) {
       hparts.push(hist.width + "x" + hist.height);
     }
-    if (hist.pinned) hparts.push("disematkan");
+    if (hist.pinned) hparts.push(t("pinnedTag"));
     setPreviewHead(window.BZ.historyLabel(hist), hparts.join(" · "));
 
     if (previewCache[key]) {
@@ -415,14 +447,14 @@
     previewEl.innerHTML = "";
     var loading = document.createElement("div");
     loading.className = "preview-note";
-    loading.textContent = "Memuat pratinjau...";
+    loading.textContent = t("loadingPreview");
     previewEl.appendChild(loading);
 
     // Jeda singkat: menyapu daftar dengan mouse tidak membanjiri IPC,
     // apalagi pratinjau gambar yang data URL-nya besar.
     setTimeout(function () {
       if (token !== previewToken) return;
-      invoke("get_history_preview", { id: hist.id, reveal: revealed })
+      invoke("get_history_preview", { id: hist.id })
       .then(function (data) {
         previewCache[key] = data;
         if (token !== previewToken) return;
@@ -446,33 +478,15 @@
       if (data.image_data_url) {
         var img = document.createElement("img");
         img.className = "preview-img";
-        img.alt = "Gambar dari riwayat clipboard";
+        img.alt = t("imageAlt");
         img.src = data.image_data_url;
         previewEl.appendChild(img);
       } else {
         var noimg = document.createElement("div");
         noimg.className = "preview-note";
-        noimg.textContent = "Gambar ini tidak bisa ditampilkan.";
+        noimg.textContent = t("imageCannotShow");
         previewEl.appendChild(noimg);
       }
-      return;
-    }
-    if (data.sensitive && (data.text === null || data.text === undefined)) {
-      var masked = document.createElement("div");
-      masked.className = "preview-masked";
-      var note = document.createElement("p");
-      note.textContent = "Isi disamarkan karena mirip sandi atau token.";
-      masked.appendChild(note);
-      var btn = document.createElement("button");
-      btn.type = "button";
-      btn.textContent = "Tampilkan";
-      btn.addEventListener("click", function () {
-        revealed = true;
-        renderPreview();
-        qEl.focus();
-      });
-      masked.appendChild(btn);
-      previewEl.appendChild(masked);
       return;
     }
     var text = document.createElement("div");
@@ -485,18 +499,23 @@
     var seq = ++loadSeq;
     var query = qEl.value.trim() || null;
     searching = !!query;
+    historyHasMore = false;
+    historyNextOffset = 0;
     var jobs = [invoke("list_folders"), invoke("list_items", { query: query })];
     if (historyEnabled()) {
-      jobs.push(invoke("list_history", { query: query }));
+      jobs.push(invoke("list_history", { query: query, limit: 20, offset: 0 }));
     } else {
-      jobs.push(Promise.resolve([]));
+      jobs.push(Promise.resolve(null));
     }
     Promise.all(jobs)
       .then(function (res) {
         if (seq !== loadSeq) return;
         folders = res[0] || [];
         items = res[1] || [];
-        histories = res[2] || [];
+        var page = res[2] || {};
+        histories = page.entries || [];
+        historyHasMore = !!page.has_more;
+        historyNextOffset = page.next_offset || 0;
         previewCache = {};
         rebuildEntries(null);
         render();
@@ -505,6 +524,25 @@
         if (seq !== loadSeq) return;
         showMessage(String(e));
       });
+  }
+
+  function loadMoreHistory() {
+    if (!historyHasMore || historyLoadingMore || !historyEnabled()) return;
+    historyLoadingMore = true;
+    var query = qEl.value.trim() || null;
+    var seq = loadSeq;
+    invoke("list_history", { query: query, limit: 20, offset: historyNextOffset })
+      .then(function (page) {
+        if (seq !== loadSeq) return;
+        var added = (page && page.entries) || [];
+        histories = histories.concat(added);
+        historyHasMore = !!(page && page.has_more);
+        historyNextOffset = (page && page.next_offset) || historyNextOffset;
+        rebuildEntries(added.length ? "history:" + added[0].id : null);
+        render();
+      })
+      .catch(function (e) { showMessage(String(e)); })
+      .then(function () { historyLoadingMore = false; });
   }
 
   function refreshOnShow() {
@@ -604,9 +642,9 @@
 
   function showListPrompt(options) {
     promptSelected = 0;
-    promptTitleEl.textContent = "Pilih yang akan " +
-      (macroFlow && macroFlow.mode === "copy" ? "disalin" : "ditempel");
-    promptHintEl.textContent = "Panah dan Enter memilih, Esc batal";
+    promptTitleEl.textContent = t(
+      macroFlow && macroFlow.mode === "copy" ? "chooseToCopy" : "chooseToPaste");
+    promptHintEl.textContent = t("listPromptHint");
     promptConfirmBtn.hidden = true;
     renderListPrompt(options);
     promptEl.hidden = false;
@@ -623,7 +661,7 @@
       row.appendChild(num);
       var text = document.createElement("span");
       text.className = "macro-option-text";
-      text.textContent = option === "" ? "(kosong)" : option;
+      text.textContent = option === "" ? t("empty") : option;
       row.appendChild(text);
       row.addEventListener("mouseenter", function () {
         promptSelected = idx;
@@ -649,8 +687,8 @@
   }
 
   function showOpenPrompt(targets) {
-    promptTitleEl.textContent = "Buka target ini?";
-    promptHintEl.textContent = "Enter membuka, Esc batal. Belum ada yang dijalankan.";
+    promptTitleEl.textContent = t("openTargetTitle");
+    promptHintEl.textContent = t("openPromptHint");
     promptConfirmBtn.hidden = false;
     promptBodyEl.innerHTML = "";
     targets.forEach(function (target) {
@@ -661,8 +699,7 @@
     });
     var note = document.createElement("p");
     note.className = "preview-note";
-    note.textContent = "Templat ini membuka file, alamat web, atau program di atas, " +
-      "lalu melanjutkan urutan tempelnya. Batal berarti tidak ada yang dibuka dan tidak ada yang ditempel.";
+note.textContent = t("openPromptNote");
     promptBodyEl.appendChild(note);
     promptEl.hidden = false;
     promptConfirmBtn.focus();
@@ -755,7 +792,9 @@
     } else if (ev.key === "Enter") {
       ev.preventDefault();
       var enterEntry = entries[selected];
-      if (enterEntry && enterEntry.type === "branch") {
+      if (enterEntry && enterEntry.type === "loadmore") {
+        loadMoreHistory();
+      } else if (enterEntry && enterEntry.type === "branch") {
         toggleBranch(enterEntry.branch.key);
       } else {
         pasteSelected();

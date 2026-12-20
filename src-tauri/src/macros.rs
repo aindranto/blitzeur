@@ -16,6 +16,8 @@
 
 use serde::Serialize;
 
+use crate::i18n::Language;
+
 /// Kedalaman sarang maksimum. Lewat ini makro dibiarkan apa adanya.
 pub const MAX_DEPTH: usize = 8;
 /// Batas satu jeda Control.
@@ -46,6 +48,8 @@ pub struct MacroContext {
     pub clip_history: Vec<String>,
     /// Benih acak; sama selama satu alur pilih/konfirmasi.
     pub seed: u64,
+    /// Bahasa nama hari/bulan dan penanda pratinjau.
+    pub language: Language,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +183,17 @@ const MONTHS_FULL: [&str; 12] = [
 const MONTHS_SHORT: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
 ];
+const WEEKDAYS_FULL_EN: [&str; 7] = [
+    "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+];
+const WEEKDAYS_SHORT_EN: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS_FULL_EN: [&str; 12] = [
+    "January", "February", "March", "April", "May", "June", "July", "August",
+    "September", "October", "November", "December",
+];
+const MONTHS_SHORT_EN: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
 
 fn tz_label(offset_minutes: Option<i32>) -> String {
     match offset_minutes {
@@ -225,7 +240,12 @@ fn parse_day_shift(format: &str) -> (i64, &str) {
 }
 
 /// Format satu %ExTime(...)%. Fungsi murni.
-pub fn format_extime(body: &str, now: DateTime, tz_offset_minutes: Option<i32>) -> String {
+pub fn format_extime(
+    body: &str,
+    now: DateTime,
+    tz_offset_minutes: Option<i32>,
+    language: Language,
+) -> String {
     let (shift, format) = parse_day_shift(body);
     let dt = now.shifted_days(shift);
     let wday = dt.weekday_sun0();
@@ -256,10 +276,10 @@ pub fn format_extime(body: &str, now: DateTime, tz_offset_minutes: Option<i32>) 
         };
         match code {
             '#' => out.push('%'),
-            'a' => out.push_str(WEEKDAYS_SHORT[wday as usize]),
-            'A' => out.push_str(WEEKDAYS_FULL[wday as usize]),
-            'b' => out.push_str(MONTHS_SHORT[(dt.month - 1) as usize]),
-            'B' => out.push_str(MONTHS_FULL[(dt.month - 1) as usize]),
+            'a' => out.push_str(if language.is_english() { WEEKDAYS_SHORT_EN[wday as usize] } else { WEEKDAYS_SHORT[wday as usize] }),
+            'A' => out.push_str(if language.is_english() { WEEKDAYS_FULL_EN[wday as usize] } else { WEEKDAYS_FULL[wday as usize] }),
+            'b' => out.push_str(if language.is_english() { MONTHS_SHORT_EN[(dt.month - 1) as usize] } else { MONTHS_SHORT[(dt.month - 1) as usize] }),
+            'B' => out.push_str(if language.is_english() { MONTHS_FULL_EN[(dt.month - 1) as usize] } else { MONTHS_FULL[(dt.month - 1) as usize] }),
             'c' => out.push_str(&format!(
                 "{:02}/{:02}/{:04} {:02}:{:02}:{:02}",
                 dt.day, dt.month, dt.year, dt.hour, dt.minute, dt.second
@@ -579,7 +599,7 @@ impl<'a> Expander<'a> {
     fn expand_to_text(&mut self, input: &str, depth: usize) -> Result<String, ExpandError> {
         let mut segments = Vec::new();
         self.expand_into(input, depth, &mut segments)?;
-        Ok(segments_to_preview_text(&segments))
+        Ok(segments_to_preview_text(&segments, self.ctx.language))
     }
 
     fn expand_into(
@@ -632,7 +652,7 @@ impl<'a> Expander<'a> {
                 self.push_text(segments, call.raw);
             }
             MacroKind::ExTime => {
-                let text = format_extime(call.body, self.ctx.now, self.ctx.tz_offset_minutes);
+                let text = format_extime(call.body, self.ctx.now, self.ctx.tz_offset_minutes, self.ctx.language);
                 self.push_text(segments, &text);
             }
             MacroKind::Remark => {}
@@ -782,7 +802,7 @@ pub fn expand(
 }
 
 /// Teks pratinjau dari segmen: aksi menjadi penanda terbaca.
-pub fn segments_to_preview_text(segments: &[Segment]) -> String {
+pub fn segments_to_preview_text(segments: &[Segment], language: Language) -> String {
     let mut out = String::new();
     for segment in segments {
         match segment {
@@ -791,7 +811,7 @@ pub fn segments_to_preview_text(segments: &[Segment]) -> String {
                 for action in actions {
                     match action {
                         ControlAction::Delay(ms) => {
-                            out.push_str(&format!("[jeda {ms} ms]"));
+                            out.push_str(&format!("[{} {ms} ms]", if language.is_english() { "pause" } else { "jeda" }));
                         }
                         ControlAction::Key { mods, vk } => {
                             let mut label = String::new();
@@ -804,24 +824,24 @@ pub fn segments_to_preview_text(segments: &[Segment]) -> String {
                                     _ => "",
                                 });
                             }
-                            label.push_str(&vk_label(*vk));
+                            label.push_str(&vk_label(*vk, language));
                             out.push_str(&format!("[{label}]"));
                         }
                     }
                 }
             }
-            Segment::Open(target) => out.push_str(&format!("[Buka: {target}]")),
+            Segment::Open(target) => out.push_str(&format!("[{}: {target}]", if language.is_english() { "Open" } else { "Buka" })),
         }
     }
     out
 }
 
-fn vk_label(vk: u16) -> String {
+fn vk_label(vk: u16, language: Language) -> String {
     match vk {
         0x09 => "Tab".to_string(),
         0x0D => "Enter".to_string(),
         0x1B => "Esc".to_string(),
-        0x20 => "Spasi".to_string(),
+        0x20 => if language.is_english() { "Space" } else { "Spasi" }.to_string(),
         0x08 => "Backspace".to_string(),
         0x2E => "Delete".to_string(),
         0x2D => "Insert".to_string(),
@@ -829,10 +849,10 @@ fn vk_label(vk: u16) -> String {
         0x23 => "End".to_string(),
         0x21 => "PageUp".to_string(),
         0x22 => "PageDown".to_string(),
-        0x26 => "Panah Atas".to_string(),
-        0x28 => "Panah Bawah".to_string(),
-        0x25 => "Panah Kiri".to_string(),
-        0x27 => "Panah Kanan".to_string(),
+        0x26 => if language.is_english() { "Arrow Up" } else { "Panah Atas" }.to_string(),
+        0x28 => if language.is_english() { "Arrow Down" } else { "Panah Bawah" }.to_string(),
+        0x25 => if language.is_english() { "Arrow Left" } else { "Panah Kiri" }.to_string(),
+        0x27 => if language.is_english() { "Arrow Right" } else { "Panah Kanan" }.to_string(),
         0x2C => "PrintScreen".to_string(),
         0x70..=0x7B => format!("F{}", vk - 0x70 + 1),
         _ => (vk as u8 as char).to_string(),
@@ -886,7 +906,7 @@ pub fn preview(body: &str, ctx: &MacroContext) -> MacroPreview {
     let mut segments = Vec::new();
     // Mode pratinjau tidak pernah minta pilihan.
     let _ = expander.expand_into(body, 0, &mut segments);
-    let text = segments_to_preview_text(&segments);
+    let text = segments_to_preview_text(&segments, ctx.language);
     let open_targets = segments
         .iter()
         .filter_map(|s| match s {
@@ -949,12 +969,13 @@ mod tests {
             clip_current: "isi clipboard".to_string(),
             clip_history: vec!["terbaru".to_string(), "kedua".to_string()],
             seed: 42,
+            language: Language::Indonesian,
         }
     }
 
     fn text_of(body: &str) -> String {
         let expansion = expand(body, &ctx(), &[]).expect("olah");
-        segments_to_preview_text(&expansion.segments)
+        segments_to_preview_text(&expansion.segments, Language::Indonesian)
     }
 
     #[test]
@@ -992,33 +1013,50 @@ mod tests {
         ];
         for (format, expected) in cases {
             assert_eq!(
-                format_extime(format, now, Some(420)),
+                format_extime(format, now, Some(420), Language::Indonesian),
                 expected,
                 "format {format}"
             );
         }
-        assert_eq!(format_extime("#z", now, Some(480)), "WITA");
-        assert_eq!(format_extime("#z", now, Some(540)), "WIT");
-        assert_eq!(format_extime("#z", now, Some(60)), "UTC+01:00");
-        assert_eq!(format_extime("#z", now, None), "");
+        assert_eq!(format_extime("#z", now, Some(480), Language::Indonesian), "WITA");
+        assert_eq!(format_extime("#z", now, Some(540), Language::Indonesian), "WIT");
+        assert_eq!(format_extime("#z", now, Some(60), Language::Indonesian), "UTC+01:00");
+        assert_eq!(format_extime("#z", now, None, Language::Indonesian), "");
+    }
+
+    #[test]
+    fn extime_english_names_fixed_date() {
+        let now = fixed_now();
+        assert_eq!(
+            format_extime("#a #A #b #B", now, Some(420), Language::English),
+            "Sun Sunday Dec December"
+        );
+        assert_eq!(
+            format_extime("+1d;#A, #d #B #Y", now, Some(420), Language::English),
+            "Monday, 21 December 2026"
+        );
+        assert_eq!(
+            format_extime("#c #x #X", now, Some(420), Language::English),
+            "20/12/2026 13:48:42 20/12/2026 13:48:42"
+        );
     }
 
     #[test]
     fn extime_day_shift_crosses_month_and_year() {
         let now = fixed_now();
         assert_eq!(
-            format_extime("+1d;#A, #d #B #Y", now, Some(420)),
+            format_extime("+1d;#A, #d #B #Y", now, Some(420), Language::Indonesian),
             "Senin, 21 Desember 2026"
         );
         assert_eq!(
-            format_extime("+-1d;#x", now, Some(420)),
+            format_extime("+-1d;#x", now, Some(420), Language::Indonesian),
             "19/12/2026"
         );
-        assert_eq!(format_extime("+12d;#x", now, Some(420)), "01/01/2027");
-        assert_eq!(format_extime("+-20d;#x", now, Some(420)), "30/11/2026");
-        assert_eq!(format_extime("+7d;#c", now, Some(420)), "27/12/2026 13:48:42");
+        assert_eq!(format_extime("+12d;#x", now, Some(420), Language::Indonesian), "01/01/2027");
+        assert_eq!(format_extime("+-20d;#x", now, Some(420), Language::Indonesian), "30/11/2026");
+        assert_eq!(format_extime("+7d;#c", now, Some(420), Language::Indonesian), "27/12/2026 13:48:42");
         // Bukan awalan geser yang sah: diperlakukan format biasa.
-        assert_eq!(format_extime("+d;#x", now, Some(420)), "+d;20/12/2026");
+        assert_eq!(format_extime("+d;#x", now, Some(420), Language::Indonesian), "+d;20/12/2026");
     }
 
     #[test]
@@ -1047,7 +1085,7 @@ mod tests {
         // Pilihan ke-8 (indeks 7).
         let expansion = expand(body, &ctx(), &[7]).expect("pilih");
         assert_eq!(
-            segments_to_preview_text(&expansion.segments),
+            segments_to_preview_text(&expansion.segments, Language::Indonesian),
             "20 Desember 2026"
         );
     }
@@ -1064,7 +1102,7 @@ mod tests {
             Err(ExpandError::NeedChoice(_))
         ));
         let expansion = expand(body, &ctx(), &[1, 0]).expect("dua pilihan");
-        assert_eq!(segments_to_preview_text(&expansion.segments), "dua dan tiga");
+        assert_eq!(segments_to_preview_text(&expansion.segments, Language::Indonesian), "dua dan tiga");
     }
 
     #[test]
@@ -1073,7 +1111,7 @@ mod tests {
             let mut c = ctx();
             c.seed = seed;
             let expansion = expand("%RandomNumber(5,10)%", &c, &[]).expect("acak");
-            let value: i64 = segments_to_preview_text(&expansion.segments)
+            let value: i64 = segments_to_preview_text(&expansion.segments, Language::Indonesian)
                 .parse()
                 .expect("angka");
             assert!((5..=10).contains(&value), "seed {seed} nilai {value}");
@@ -1103,7 +1141,7 @@ mod tests {
     fn unknown_and_broken_macros_stay_literal() {
         let expansion = expand("x %Dictionary(kunci)% y", &ctx(), &[]).expect("olah");
         assert_eq!(
-            segments_to_preview_text(&expansion.segments),
+            segments_to_preview_text(&expansion.segments, Language::Indonesian),
             "x %Dictionary(kunci)% y"
         );
         assert_eq!(expansion.unknown, vec!["Dictionary".to_string()]);

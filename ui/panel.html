@@ -7,18 +7,18 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="panel-body">
-  <div class="panel" role="dialog" aria-label="Pilih templat atau riwayat clipboard">
+  <div class="panel" role="dialog" data-i18n-aria="panelAria">
     <div id="message" class="panel-message" role="alert"></div>
     <div class="panel-main">
       <div class="panel-left" id="panel-left">
         <div class="panel-search">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9aa3b5" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path></svg>
-          <input id="q" type="text" placeholder="cari templat atau riwayat..." autocomplete="off" spellcheck="false">
+          <input id="q" type="text" data-i18n-placeholder="panelSearchPlaceholder" autocomplete="off" spellcheck="false">
           <span class="key">Esc</span>
         </div>
         <div id="list" class="panel-list"></div>
       </div>
-      <div class="panel-divider" id="divider" title="Seret untuk mengubah lebar daftar"></div>
+      <div class="panel-divider" id="divider" data-i18n-title="dividerTitle"></div>
       <div class="panel-preview-wrap">
         <div class="preview-head">
           <div id="preview-name" class="preview-name"></div>
@@ -28,25 +28,25 @@
       </div>
     </div>
     <div id="macro-prompt" class="macro-prompt" hidden>
-      <div class="macro-prompt-box" role="dialog" aria-label="Pilihan makro">
+      <div class="macro-prompt-box" role="dialog" data-i18n-aria="macroPromptAria">
         <div id="macro-prompt-title" class="macro-prompt-title"></div>
         <div id="macro-prompt-body" class="macro-prompt-body"></div>
         <div class="macro-prompt-foot">
           <span id="macro-prompt-hint"></span>
           <span class="spacer"></span>
-          <button id="macro-cancel" type="button">Batal</button>
-          <button id="macro-confirm" type="button" class="primary" hidden>Buka</button>
+          <button id="macro-cancel" type="button" data-i18n="cancel">Batal</button>
+          <button id="macro-confirm" type="button" class="primary" hidden data-i18n="open">Buka</button>
         </div>
       </div>
     </div>
     <div class="panel-foot">
-      <span><b>1..9</b> pilih</span>
-      <span><b>Enter</b> tempel / buka folder</span>
-      <span><b>Panah kiri/kanan</b> tutup/buka folder</span>
-      <span><b>Ctrl+C</b> salin</span>
+      <span><b>1..9</b> <span data-i18n="footChoose">pilih</span></span>
+      <span><b>Enter</b> <span data-i18n="footPasteOpenFolder">tempel / buka folder</span></span>
+      <span><b data-i18n="footArrows">Panah kiri/kanan</b> <span data-i18n="footCloseOpenFolder">tutup/buka folder</span></span>
+      <span><b>Ctrl+C</b> <span data-i18n="footCopy">salin</span></span>
       <span class="spacer"></span>
-      <button id="pause" type="button">Jeda pencatatan</button>
-      <button id="manage" type="button">Kelola</button>
+      <button id="pause" type="button" data-i18n="pauseRecording">Jeda pencatatan</button>
+      <button id="manage" type="button" data-i18n="manage">Kelola</button>
     </div>
     <!-- Pegangan seret ukuran di tepi dan sudut panel tanpa bingkai. -->
     <div class="rz rz-n" data-dir="north"></div>
@@ -58,6 +58,7 @@
     <div class="rz rz-se" data-dir="southeast"></div>
     <div class="rz rz-sw" data-dir="southwest"></div>
   </div>
+  <script src="i18n.js"></script>
   <script src="bridge.js"></script>
   <script src="panel.js"></script>
 </body>

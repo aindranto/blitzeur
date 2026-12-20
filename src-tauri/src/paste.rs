@@ -19,6 +19,8 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::i18n::tr;
+
 /// Batas ukuran gambar DIB yang dicatat/dipulihkan: 10 MB.
 pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 /// Batas ukuran teks riwayat: 1 MB (byte UTF-16 di clipboard).
@@ -250,7 +252,7 @@ mod win {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
-        Err("Clipboard sedang dipakai aplikasi lain. Coba lagi sebentar.".to_string())
+        Err(tr("Clipboard sedang dipakai aplikasi lain. Coba lagi sebentar.", "The clipboard is in use by another app. Try again in a moment.").to_string())
     }
 
     /// Baca isi clipboard yang sedang terbuka sebagai byte mentah.
@@ -358,11 +360,11 @@ mod win {
     fn write_clipboard_bytes(format: u32, bytes: &[u8]) -> Result<(), String> {
         unsafe {
             let hglobal = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1))
-                .map_err(|_| "Gagal menyiapkan clipboard.".to_string())?;
+                .map_err(|_| tr("Gagal menyiapkan clipboard.", "Failed to prepare the clipboard.").to_string())?;
             let ptr = GlobalLock(hglobal) as *mut u8;
             if ptr.is_null() {
                 let _ = GlobalFree(Some(hglobal));
-                return Err("Gagal menyiapkan clipboard.".to_string());
+                return Err(tr("Gagal menyiapkan clipboard.", "Failed to prepare the clipboard.").to_string());
             }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
             let _ = GlobalUnlock(hglobal);
@@ -378,7 +380,7 @@ mod win {
             let _ = CloseClipboard();
             if result.is_err() {
                 let _ = GlobalFree(Some(hglobal));
-                return Err("Gagal menulis ke clipboard.".to_string());
+                return Err(tr("Gagal menulis ke clipboard.", "Failed to write to the clipboard.").to_string());
             }
         }
         super::mark_own_write(clipboard_sequence());
@@ -430,7 +432,7 @@ mod win {
         if sent as usize == inputs.len() {
             Ok(())
         } else {
-            Err("Windows menolak kiriman tombol tempel.".to_string())
+            Err(tr("Windows menolak kiriman tombol tempel.", "Windows rejected the paste keystroke.").to_string())
         }
     }
 
@@ -442,7 +444,7 @@ mod win {
         };
         let hwnd = hwnd_from(raw);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
-            return Err("Jendela tujuan sudah tertutup sebelum isi ditempel.".to_string());
+            return Err(tr("Jendela tujuan sudah tertutup sebelum isi ditempel.", "The target window closed before pasting.").to_string());
         }
         let mut pid: u32 = 0;
         unsafe {
@@ -466,7 +468,7 @@ mod win {
         let deadline = Duration::from_millis(2000);
         let check_deadline = |started: Instant| -> Result<(), String> {
             if started.elapsed() > deadline {
-                Err("Penempelan melebihi 2 detik dan dihentikan. Coba lagi, atau salin ke clipboard.".to_string())
+                Err(tr("Penempelan melebihi 2 detik dan dihentikan. Coba lagi, atau salin ke clipboard.", "Pasting took over 2 seconds and was stopped. Try again, or copy to the clipboard.").to_string())
             } else {
                 Ok(())
             }
@@ -512,7 +514,7 @@ mod win {
         if sent as usize == inputs.len() {
             Ok(())
         } else {
-            Err("Windows menolak kiriman tombol.".to_string())
+            Err(tr("Windows menolak kiriman tombol.", "Windows rejected the keystroke.").to_string())
         }
     }
 
@@ -615,7 +617,11 @@ mod win {
         if result.0 as isize > 32 {
             Ok(())
         } else {
-            Err(format!("Tidak bisa membuka {target}. Periksa targetnya masih ada."))
+            Err(if crate::i18n::language().is_english() {
+                format!("Could not open {target}. Check that the target still exists.")
+            } else {
+                format!("Tidak bisa membuka {target}. Periksa targetnya masih ada.")
+            })
         }
     }
 
@@ -644,7 +650,7 @@ mod win {
         for segment in segments {
             if started.elapsed() > Duration::from_millis(20_000) {
                 result = Err(
-                    "Urutan makro melebihi 20 detik dan dihentikan di tengah.".to_string(),
+                    tr("Urutan makro melebihi 20 detik dan dihentikan di tengah.", "The macro sequence took over 20 seconds and was stopped midway.").to_string(),
                 );
                 break;
             }
@@ -733,12 +739,12 @@ pub fn read_clipboard_data() -> Option<ClipboardData> {
 
 #[cfg(not(windows))]
 pub fn write_clipboard_text(_text: &str) -> Result<(), String> {
-    Err("Clipboard hanya didukung di Windows pada versi ini.".to_string())
+    Err(tr("Clipboard hanya didukung di Windows pada versi ini.", "The clipboard is only supported on Windows in this version.").to_string())
 }
 
 #[cfg(not(windows))]
 pub fn write_clipboard_image(_dib: &[u8]) -> Result<(), String> {
-    Err("Clipboard hanya didukung di Windows pada versi ini.".to_string())
+    Err(tr("Clipboard hanya didukung di Windows pada versi ini.", "The clipboard is only supported on Windows in this version.").to_string())
 }
 
 #[cfg(not(windows))]
@@ -766,17 +772,17 @@ pub fn execute_segments(
     _target: Option<isize>,
     _segments: &[crate::macros::Segment],
 ) -> Result<(), String> {
-    Err("Penempelan hanya didukung di Windows pada versi ini.".to_string())
+    Err(tr("Penempelan hanya didukung di Windows pada versi ini.", "Pasting is only supported on Windows in this version.").to_string())
 }
 
 #[cfg(not(windows))]
 pub fn paste_text(_target: Option<isize>, _text: &str) -> Result<(), String> {
-    Err("Penempelan hanya didukung di Windows pada versi ini.".to_string())
+    Err(tr("Penempelan hanya didukung di Windows pada versi ini.", "Pasting is only supported on Windows in this version.").to_string())
 }
 
 #[cfg(not(windows))]
 pub fn paste_image(_target: Option<isize>, _dib: &[u8]) -> Result<(), String> {
-    Err("Penempelan hanya didukung di Windows pada versi ini.".to_string())
+    Err(tr("Penempelan hanya didukung di Windows pada versi ini.", "Pasting is only supported on Windows in this version.").to_string())
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@
 
 mod clipboard;
 mod db;
+mod i18n;
 mod macros;
 mod paste;
 
@@ -35,8 +36,9 @@ pub(crate) struct AppState {
     /// Hotkey aktif (panel, item terakhir). Handler shortcut
     /// membandingkan dengan ini, bukan angka tetap.
     hotkeys: Mutex<(Shortcut, Shortcut)>,
-    /// Item menu tray panel, untuk memperbarui label hotkey.
-    tray_panel_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    /// Item menu tray (buka, panel, keluar), untuk memperbarui
+    /// label hotkey dan bahasa.
+    tray_items: Mutex<Option<(MenuItem<tauri::Wry>, MenuItem<tauri::Wry>, MenuItem<tauri::Wry>)>>,
     /// Alur makro yang sedang menunggu pilihan List atau konfirmasi
     /// Open di panel. Konteksnya dibekukan di sini.
     pending_macro: Mutex<Option<PendingMacro>>,
@@ -76,6 +78,8 @@ pub struct Settings {
     pub hotkey_last: String,
     pub history_enabled: bool,
     pub history_paused: bool,
+    /// Bahasa antarmuka: "id" atau "en".
+    pub language: String,
     /// Key cabang tree yang tertutup ("folder:3", "none",
     /// "pinned", "history"). Berbagi antara panel dan jendela
     /// utama supaya keadaan buka-tutupnya sama di dua tempat.
@@ -94,6 +98,7 @@ impl Default for Settings {
             hotkey_last: "ctrl+o".to_string(),
             history_enabled: true,
             history_paused: false,
+            language: "id".to_string(),
             tree_closed: Vec::new(),
         }
     }
@@ -148,6 +153,9 @@ fn load_settings(database: &db::Db) -> Settings {
         get_f64("main_height", defaults.main_height),
     )
     .unwrap_or((defaults.main_width, defaults.main_height));
+    let language = i18n::Language::from_setting(
+        db::get_setting(database, "language").as_deref(),
+    );
     Settings {
         panel_width,
         panel_height,
@@ -161,6 +169,7 @@ fn load_settings(database: &db::Db) -> Settings {
         hotkey_last: get_hotkey("hotkey_last", &defaults.hotkey_last),
         history_enabled: db::get_setting(database, "history_enabled").as_deref() != Some("0"),
         history_paused: db::get_setting(database, "history_paused").as_deref() == Some("1"),
+        language: language.as_setting().to_string(),
         tree_closed: parse_tree_closed(
             db::get_setting(database, "tree_closed").as_deref().unwrap_or(""),
         ),
@@ -236,7 +245,11 @@ fn parse_key(name: &str) -> Result<Code, String> {
             '7' => Ok(Code::Digit7),
             '8' => Ok(Code::Digit8),
             '9' => Ok(Code::Digit9),
-            _ => Err(format!("Tombol \"{name}\" tidak dikenal.")),
+            _ => Err(if i18n::language().is_english() {
+                format!("Unknown key \"{name}\".")
+            } else {
+                format!("Tombol \"{name}\" tidak dikenal.")
+            }),
         };
     }
     match name {
@@ -278,7 +291,11 @@ fn parse_key(name: &str) -> Result<Code, String> {
         "bracketleft" => Ok(Code::BracketLeft),
         "bracketright" => Ok(Code::BracketRight),
         "backquote" => Ok(Code::Backquote),
-        _ => Err(format!("Tombol \"{name}\" tidak dikenal.")),
+        _ => Err(if i18n::language().is_english() {
+                format!("Unknown key \"{name}\".")
+            } else {
+                format!("Tombol \"{name}\" tidak dikenal.")
+            }),
     }
 }
 
@@ -370,7 +387,7 @@ fn parse_hotkey(value: &str) -> Result<Shortcut, String> {
     for part in value.split('+') {
         let part = part.trim().to_ascii_lowercase();
         if part.is_empty() {
-            return Err("Format hotkey tidak valid.".to_string());
+            return Err(i18n::tr("Format hotkey tidak valid.", "Invalid hotkey format.").to_string());
         }
         let modifier = match part.as_str() {
             "ctrl" | "control" => Some(Modifiers::CONTROL),
@@ -382,19 +399,19 @@ fn parse_hotkey(value: &str) -> Result<Shortcut, String> {
         match modifier {
             Some(modifier) => {
                 if mods.contains(modifier) {
-                    return Err("Modifier yang sama ditulis dua kali.".to_string());
+                    return Err(i18n::tr("Modifier yang sama ditulis dua kali.", "The same modifier was entered twice.").to_string());
                 }
                 mods |= modifier;
             }
             None => {
                 if key.is_some() {
-                    return Err("Hotkey hanya boleh punya satu tombol utama.".to_string());
+                    return Err(i18n::tr("Hotkey hanya boleh punya satu tombol utama.", "A hotkey can only have one main key.").to_string());
                 }
                 key = Some(parse_key(&part)?);
             }
         }
     }
-    let key = key.ok_or("Hotkey wajib punya tombol utama selain modifier.".to_string())?;
+    let key = key.ok_or(i18n::tr("Hotkey wajib punya tombol utama selain modifier.", "A hotkey needs a main key besides modifiers.").to_string())?;
     if mods.is_empty() {
         return Err(
             "Hotkey wajib memakai modifier (Ctrl, Alt, Shift, atau Win) supaya tidak merebut ketikan biasa."
@@ -441,14 +458,14 @@ fn hotkey_label(shortcut: &Shortcut) -> String {
     }
     let key_label = match code_name(shortcut.key) {
         Some(name) if name.len() == 1 => name.to_ascii_uppercase(),
-        Some("space") => "Spasi".to_string(),
+        Some("space") => i18n::tr("Spasi", "Space").to_string(),
         Some("enter") => "Enter".to_string(),
         Some("tab") => "Tab".to_string(),
         Some("escape") => "Esc".to_string(),
-        Some("arrowup") => "Panah Atas".to_string(),
-        Some("arrowdown") => "Panah Bawah".to_string(),
-        Some("arrowleft") => "Panah Kiri".to_string(),
-        Some("arrowright") => "Panah Kanan".to_string(),
+        Some("arrowup") => i18n::tr("Panah Atas", "Arrow Up").to_string(),
+        Some("arrowdown") => i18n::tr("Panah Bawah", "Arrow Down").to_string(),
+        Some("arrowleft") => i18n::tr("Panah Kiri", "Arrow Left").to_string(),
+        Some("arrowright") => i18n::tr("Panah Kanan", "Arrow Right").to_string(),
         Some("home") => "Home".to_string(),
         Some("end") => "End".to_string(),
         Some("pageup") => "PageUp".to_string(),
@@ -679,6 +696,7 @@ fn fresh_macro_context(state: &AppState) -> macros::MacroContext {
         clip_current: paste::read_clipboard_text().unwrap_or_default(),
         clip_history,
         seed,
+        language: i18n::language(),
     }
 }
 
@@ -745,7 +763,7 @@ fn copy_item(
     let body = {
         let db = lock_db(&state);
         db::get_item(&db, id)?
-            .ok_or_else(|| "Templat tidak ditemukan.".to_string())?
+            .ok_or_else(|| i18n::tr("Templat tidak ditemukan.", "Template not found.").to_string())?
             .body
     };
     let ctx = macro_context_for(&state, id, &choices);
@@ -797,7 +815,7 @@ fn paste_item(
     let body = {
         let db = lock_db(&state);
         db::get_item(&db, id)?
-            .ok_or_else(|| "Templat tidak ditemukan.".to_string())?
+            .ok_or_else(|| i18n::tr("Templat tidak ditemukan.", "Template not found.").to_string())?
             .body
     };
     let ctx = macro_context_for(&state, id, &choices);
@@ -837,7 +855,9 @@ fn paste_item(
 #[tauri::command]
 fn get_settings(state: tauri::State<'_, AppState>) -> Settings {
     let db = lock_db(&state);
-    load_settings(&db)
+    let settings = load_settings(&db);
+    i18n::set_language(i18n::Language::from_setting(Some(&settings.language)));
+    settings
 }
 
 #[tauri::command]
@@ -881,6 +901,22 @@ fn set_history_paused(state: tauri::State<'_, AppState>, paused: bool) {
     let _ = db::set_setting(&db, "history_paused", if paused { "1" } else { "0" });
 }
 
+/// Ganti bahasa antarmuka. Tersimpan, berlaku langsung: menu tray
+/// diperbarui di sini, panel dan jendela utama membaca setting saat
+/// tampil dan jendela utama menerapkan hasil perintah ini.
+#[tauri::command]
+fn set_language(app: AppHandle, state: tauri::State<'_, AppState>, language: String) -> Settings {
+    let language = i18n::Language::from_setting(Some(&language));
+    {
+        let db = lock_db(&state);
+        let _ = db::set_setting(&db, "language", language.as_setting());
+    }
+    i18n::set_language(language);
+    update_tray_labels(&app);
+    let db = lock_db(&state);
+    load_settings(&db)
+}
+
 fn try_register(app: &AppHandle, shortcut: Shortcut) -> Result<(), String> {
     app.global_shortcut()
         .register(shortcut)
@@ -904,15 +940,32 @@ fn set_hotkey(
     let new_shortcut = parse_hotkey(&value)?;
     let (panel_hotkey, last_hotkey) = active_hotkeys(&state);
     let (old_shortcut, other_shortcut, other_name, setting_key) = match which.as_str() {
-        "panel" => (panel_hotkey, last_hotkey, "item terakhir", "hotkey_panel"),
-        "last" => (last_hotkey, panel_hotkey, "panel cepat", "hotkey_last"),
-        _ => return Err("Pilihan hotkey tidak dikenal.".to_string()),
+        "panel" => (
+            panel_hotkey,
+            last_hotkey,
+            i18n::tr("item terakhir", "last item"),
+            "hotkey_panel",
+        ),
+        "last" => (
+            last_hotkey,
+            panel_hotkey,
+            i18n::tr("panel cepat", "quick panel"),
+            "hotkey_last",
+        ),
+        _ => return Err(i18n::tr("Pilihan hotkey tidak dikenal.", "Unknown hotkey choice.").to_string()),
     };
     if same_shortcut(&new_shortcut, &other_shortcut) {
-        return Err(format!(
-            "Hotkey {} sudah dipakai untuk {other_name}. Pilih kombinasi lain.",
-            hotkey_label(&new_shortcut)
-        ));
+        return Err(if i18n::language().is_english() {
+            format!(
+                "Hotkey {} is already used for {other_name}. Choose another combination.",
+                hotkey_label(&new_shortcut)
+            )
+        } else {
+            format!(
+                "Hotkey {} sudah dipakai untuk {other_name}. Pilih kombinasi lain.",
+                hotkey_label(&new_shortcut)
+            )
+        });
     }
     if same_shortcut(&new_shortcut, &old_shortcut) {
         let db = lock_db(&state);
@@ -935,17 +988,24 @@ fn set_hotkey(
                 let _ = db::set_setting(&db, setting_key, &canonical_hotkey(&new_shortcut));
             }
             if which == "panel" {
-                update_tray_panel_label(&app);
+                update_tray_labels(&app);
             }
             Ok(hotkey_label(&new_shortcut))
         }
         Err(error) => {
             // Pasang kembali hotkey lama.
             let _ = try_register(&app, old_shortcut);
-            Err(format!(
-                "Hotkey {} tidak bisa dipakai, mungkin sudah digunakan aplikasi lain. Hotkey lama tetap aktif. ({error})",
-                hotkey_label(&new_shortcut)
-            ))
+            Err(if i18n::language().is_english() {
+                format!(
+                    "Hotkey {} cannot be used, it may already be taken by another app. The old hotkey stays active. ({error})",
+                    hotkey_label(&new_shortcut)
+                )
+            } else {
+                format!(
+                    "Hotkey {} tidak bisa dipakai, mungkin sudah digunakan aplikasi lain. Hotkey lama tetap aktif. ({error})",
+                    hotkey_label(&new_shortcut)
+                )
+            })
         }
     }
 }
@@ -964,18 +1024,32 @@ fn reset_hotkeys(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<Se
     };
     if let Err(error) = try_register(&app, new_panel.clone()) {
         restore_old(&app);
-        return Err(format!(
-            "Hotkey bawaan {} tidak bisa dipakai, mungkin sudah digunakan aplikasi lain. Hotkey lama tetap aktif. ({error})",
-            hotkey_label(&new_panel)
-        ));
+        return Err(if i18n::language().is_english() {
+            format!(
+                "Default hotkey {} cannot be used, it may already be taken by another app. The old hotkey stays active. ({error})",
+                hotkey_label(&new_panel)
+            )
+        } else {
+            format!(
+                "Hotkey bawaan {} tidak bisa dipakai, mungkin sudah digunakan aplikasi lain. Hotkey lama tetap aktif. ({error})",
+                hotkey_label(&new_panel)
+            )
+        });
     }
     if let Err(error) = try_register(&app, new_last.clone()) {
         try_unregister(&app, new_panel);
         restore_old(&app);
-        return Err(format!(
-            "Hotkey bawaan {} tidak bisa dipakai, mungkin sudah digunakan aplikasi lain. Hotkey lama tetap aktif. ({error})",
-            hotkey_label(&new_last)
-        ));
+        return Err(if i18n::language().is_english() {
+            format!(
+                "Default hotkey {} cannot be used, it may already be taken by another app. The old hotkey stays active. ({error})",
+                hotkey_label(&new_last)
+            )
+        } else {
+            format!(
+                "Hotkey bawaan {} tidak bisa dipakai, mungkin sudah digunakan aplikasi lain. Hotkey lama tetap aktif. ({error})",
+                hotkey_label(&new_last)
+            )
+        });
     }
     {
         let mut hotkeys = state.hotkeys.lock().unwrap_or_else(|e| e.into_inner());
@@ -987,7 +1061,7 @@ fn reset_hotkeys(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<Se
         let _ = db::set_setting(&db, "hotkey_last", &canonical_hotkey(&new_last));
         load_settings(&db)
     };
-    update_tray_panel_label(&app);
+    update_tray_labels(&app);
     Ok(settings)
 }
 
@@ -998,7 +1072,6 @@ pub struct HistoryPreview {
     pub kind: String,
     pub text: Option<String>,
     pub image_data_url: Option<String>,
-    pub sensitive: bool,
     pub source_app: Option<String>,
     pub created_at: i64,
     pub width: Option<i64>,
@@ -1006,47 +1079,53 @@ pub struct HistoryPreview {
 }
 
 #[tauri::command]
-fn list_history(state: tauri::State<'_, AppState>, query: Option<String>) -> Vec<db::HistoryEntry> {
+fn list_history(
+    state: tauri::State<'_, AppState>,
+    query: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> db::HistoryPage {
     let db = lock_db(&state);
-    db::list_history(&db, query.as_deref()).unwrap_or_default()
+    db::list_history(
+        &db,
+        query.as_deref(),
+        limit.unwrap_or(20),
+        offset.unwrap_or(0),
+    )
+    .unwrap_or(db::HistoryPage {
+        entries: Vec::new(),
+        has_more: false,
+        next_offset: 0,
+    })
 }
 
 #[tauri::command]
 fn get_history_preview(
     state: tauri::State<'_, AppState>,
     id: i64,
-    reveal: bool,
 ) -> Result<HistoryPreview, String> {
     let row = {
         let db = lock_db(&state);
-        db::get_history(&db, id)?.ok_or_else(|| "Entri riwayat tidak ditemukan.".to_string())?
+        db::get_history(&db, id)?.ok_or_else(|| i18n::tr("Entri riwayat tidak ditemukan.", "History entry not found.").to_string())?
     };
     if row.kind == "image" {
         let dib = row
             .image
-            .ok_or_else(|| "Data gambar riwayat kosong.".to_string())?;
+            .ok_or_else(|| i18n::tr("Data gambar riwayat kosong.", "The history image data is empty.").to_string())?;
         Ok(HistoryPreview {
             kind: row.kind,
             text: None,
             image_data_url: Some(clipboard::dib_to_png_data_url(&dib)?),
-            sensitive: false,
             source_app: row.source_app,
             created_at: row.created_at,
             width: row.width,
             height: row.height,
         })
     } else {
-        let body = row.body.unwrap_or_default();
-        let sensitive = db::looks_sensitive(&body);
         Ok(HistoryPreview {
             kind: row.kind,
-            text: if sensitive && !reveal {
-                None
-            } else {
-                Some(body)
-            },
+            text: Some(row.body.unwrap_or_default()),
             image_data_url: None,
-            sensitive,
             source_app: row.source_app,
             created_at: row.created_at,
             width: row.width,
@@ -1058,12 +1137,12 @@ fn get_history_preview(
 fn history_payload(state: &AppState, id: i64) -> Result<paste::ClipboardData, String> {
     let row = {
         let db = lock_db(state);
-        db::get_history(&db, id)?.ok_or_else(|| "Entri riwayat tidak ditemukan.".to_string())?
+        db::get_history(&db, id)?.ok_or_else(|| i18n::tr("Entri riwayat tidak ditemukan.", "History entry not found.").to_string())?
     };
     if row.kind == "image" {
         row.image
             .map(paste::ClipboardData::Image)
-            .ok_or_else(|| "Data gambar riwayat kosong.".to_string())
+            .ok_or_else(|| i18n::tr("Data gambar riwayat kosong.", "The history image data is empty.").to_string())
     } else {
         Ok(paste::ClipboardData::Text(row.body.unwrap_or_default()))
     }
@@ -1275,25 +1354,27 @@ fn panel_tray_label(app: &AppHandle) -> String {
         .try_state::<AppState>()
         .map(|state| hotkey_label(&active_hotkeys(&state).0))
         .unwrap_or_else(|| "Ctrl+U".to_string());
-    format!("Panel cepat ({label})")
+    format!("{} ({label})", i18n::tr("Panel cepat", "Quick panel"))
 }
 
-fn update_tray_panel_label(app: &AppHandle) {
+fn update_tray_labels(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
-        let item = state
-            .tray_panel_item
+        let items = state
+            .tray_items
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if let Some(item) = item.as_ref() {
-            let _ = item.set_text(panel_tray_label(app));
+        if let Some((open_item, panel_item, quit_item)) = items.as_ref() {
+            let _ = open_item.set_text(i18n::tr("Buka Blitzeur", "Open Blitzeur"));
+            let _ = panel_item.set_text(panel_tray_label(app));
+            let _ = quit_item.set_text(i18n::tr("Keluar", "Quit"));
         }
     }
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let open_item = MenuItem::with_id(app, "tray-open", "Buka Blitzeur", true, None::<&str>)?;
+    let open_item = MenuItem::with_id(app, "tray-open", i18n::tr("Buka Blitzeur", "Open Blitzeur"), true, None::<&str>)?;
     let panel_item = MenuItem::with_id(app, "tray-panel", panel_tray_label(app), true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "tray-quit", "Keluar", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "tray-quit", i18n::tr("Keluar", "Quit"), true, None::<&str>)?;
     let menu = MenuBuilder::new(app)
         .item(&open_item)
         .item(&panel_item)
@@ -1327,9 +1408,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     // Simpan item panel supaya labelnya bisa mengikuti hotkey aktif.
     if let Some(state) = app.try_state::<AppState>() {
         *state
-            .tray_panel_item
+            .tray_items
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(panel_item);
+            .unwrap_or_else(|e| e.into_inner()) = Some((open_item, panel_item, quit_item));
     }
     Ok(())
 }
@@ -1398,7 +1479,11 @@ fn handle_last_hotkey(app: &AppHandle) {
                 .unwrap_or_else(|| "Ctrl+U".to_string());
             set_pending(
                 app,
-                format!("Belum ada templat yang pernah ditempel. Tekan {panel_label} untuk memilih."),
+                if i18n::language().is_english() {
+                    format!("No template has been pasted yet. Press {panel_label} to choose one.")
+                } else {
+                    format!("Belum ada templat yang pernah ditempel. Tekan {panel_label} untuk memilih.")
+                },
             );
             show_panel(app, true);
         }
@@ -1433,21 +1518,36 @@ fn register_with_fallback(
         && !conflicts(&fallback)
         && try_register(app, fallback.clone()).is_ok()
     {
-        messages.push(format!(
-            "Hotkey {name} {} tidak bisa didaftarkan, mungkin dipakai aplikasi lain. Dipakai bawaan {}.",
-            hotkey_label(&configured),
-            hotkey_label(&fallback)
-        ));
+        messages.push(if i18n::language().is_english() {
+            format!(
+                "The {name} hotkey {} could not be registered, it may be taken by another app. Using the default {}.",
+                hotkey_label(&configured),
+                hotkey_label(&fallback)
+            )
+        } else {
+            format!(
+                "Hotkey {name} {} tidak bisa didaftarkan, mungkin dipakai aplikasi lain. Dipakai bawaan {}.",
+                hotkey_label(&configured),
+                hotkey_label(&fallback)
+            )
+        });
         if let Some(state) = app.try_state::<AppState>() {
             let db = lock_db(&state);
             let _ = db::set_setting(&db, setting_key, &canonical_hotkey(&fallback));
         }
         return fallback;
     }
-    messages.push(format!(
-        "Hotkey {name} {} tidak bisa didaftarkan, mungkin dipakai aplikasi lain. Ganti lewat Pengaturan, atau buka panel dari menu tray.",
-        hotkey_label(&configured)
-    ));
+    messages.push(if i18n::language().is_english() {
+        format!(
+            "The {name} hotkey {} could not be registered, it may be taken by another app. Change it in Settings, or open the panel from the tray menu.",
+            hotkey_label(&configured)
+        )
+    } else {
+        format!(
+            "Hotkey {name} {} tidak bisa didaftarkan, mungkin dipakai aplikasi lain. Ganti lewat Pengaturan, atau buka panel dari menu tray.",
+            hotkey_label(&configured)
+        )
+    });
     configured
 }
 
@@ -1500,6 +1600,7 @@ pub fn run() {
             reset_hotkeys,
             set_history_enabled,
             set_history_paused,
+            set_language,
             list_history,
             get_history_preview,
             paste_history,
@@ -1546,7 +1647,7 @@ pub fn run() {
                 pending_message: Mutex::new(None),
                 panel_shown_at: Mutex::new(None),
                 hotkeys: Mutex::new((default_panel_shortcut(), default_last_shortcut())),
-                tray_panel_item: Mutex::new(None),
+                tray_items: Mutex::new(None),
                 pending_macro: Mutex::new(None),
                 pending_macro_item: Mutex::new(None),
             });
@@ -1558,6 +1659,7 @@ pub fn run() {
                 let db = lock_db(&state);
                 load_settings(&db)
             };
+            i18n::set_language(i18n::Language::from_setting(Some(&settings.language)));
             if let Some(panel) = app.get_webview_window("panel") {
                 let _ = panel.set_size(LogicalSize::new(settings.panel_width, settings.panel_height));
             }
@@ -1574,7 +1676,7 @@ pub fn run() {
                 configured_panel,
                 default_panel_shortcut(),
                 "hotkey_panel",
-                "panel cepat",
+                i18n::tr("panel cepat", "quick panel"),
                 None,
                 &mut messages,
             );
@@ -1583,7 +1685,7 @@ pub fn run() {
                 configured_last,
                 default_last_shortcut(),
                 "hotkey_last",
-                "item terakhir",
+                i18n::tr("item terakhir", "last item"),
                 Some(panel_active.clone()),
                 &mut messages,
             );
@@ -1605,7 +1707,7 @@ pub fn run() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("gagal menjalankan Blitzeur");
+        .expect("failed to run Blitzeur");
 }
 
 #[cfg(test)]
@@ -1680,6 +1782,7 @@ mod tests {
         assert_eq!(settings.hotkey_last, "ctrl+o");
         assert!(settings.history_enabled);
         assert!(!settings.history_paused);
+        assert_eq!(settings.language, "id");
 
         db::set_setting(&database, "panel_width", "900").expect("lebar panel");
         db::set_setting(&database, "panel_height", "100").expect("tinggi panel");
@@ -1689,6 +1792,7 @@ mod tests {
         db::set_setting(&database, "hotkey_last", "bukan-hotkey").expect("hotkey rusak");
         db::set_setting(&database, "history_enabled", "0").expect("riwayat mati");
         db::set_setting(&database, "history_paused", "1").expect("riwayat jeda");
+        db::set_setting(&database, "language", "en").expect("bahasa");
 
         let settings = load_settings(&database);
         assert_eq!(settings.panel_width, 900.0);
@@ -1702,6 +1806,7 @@ mod tests {
         assert_eq!(settings.hotkey_last, "ctrl+o");
         assert!(!settings.history_enabled);
         assert!(settings.history_paused);
+        assert_eq!(settings.language, "en");
     }
 
     #[test]

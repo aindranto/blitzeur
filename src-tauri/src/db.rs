@@ -16,6 +16,8 @@ use serde::Serialize;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::i18n::tr;
+
 pub struct Db {
     pub conn: Connection,
     pub fts: bool,
@@ -378,10 +380,10 @@ pub fn save_item(
 ) -> Result<i64, String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("Nama templat tidak boleh kosong.".to_string());
+        return Err(tr("Nama templat tidak boleh kosong.", "Template name must not be empty.").to_string());
     }
     if body.trim().is_empty() {
-        return Err("Isi templat tidak boleh kosong.".to_string());
+        return Err(tr("Isi templat tidak boleh kosong.", "Template content must not be empty.").to_string());
     }
     let now = now_epoch();
     match id {
@@ -395,7 +397,7 @@ pub fn save_item(
                 )
                 .map_err(|e| e.to_string())?;
             if changed == 0 {
-                return Err("Templat tidak ditemukan.".to_string());
+                return Err(tr("Templat tidak ditemukan.", "Template not found.").to_string());
             }
             Ok(id)
         }
@@ -426,7 +428,7 @@ pub fn delete_item(db: &Db, id: i64) -> Result<(), String> {
 pub fn save_folder(db: &Db, id: Option<i64>, name: &str) -> Result<i64, String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("Nama folder tidak boleh kosong.".to_string());
+        return Err(tr("Nama folder tidak boleh kosong.", "Folder name must not be empty.").to_string());
     }
     let now = now_epoch();
     match id {
@@ -439,7 +441,7 @@ pub fn save_folder(db: &Db, id: Option<i64>, name: &str) -> Result<i64, String> 
                 )
                 .map_err(|e| e.to_string())?;
             if changed == 0 {
-                return Err("Folder tidak ditemukan.".to_string());
+                return Err(tr("Folder tidak ditemukan.", "Folder not found.").to_string());
             }
             Ok(id)
         }
@@ -555,7 +557,6 @@ pub struct HistoryEntry {
     pub id: i64,
     pub kind: String,
     pub preview: String,
-    pub sensitive: bool,
     pub source_app: Option<String>,
     pub created_at: i64,
     pub pinned: bool,
@@ -588,87 +589,7 @@ pub fn content_hash(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
-/// Apakah teks terlihat seperti sandi atau token? Fungsi murni.
-/// Yang ditandai: awalan token dikenal, JWT, blok PEM, pola nomor
-/// kartu 13-19 digit, dan token panjang tanpa spasi yang campur
-/// huruf dengan angka/simbol. Kalimat biasa (ada spasi), URL pendek,
-/// alamat surel, dan slug/nama berkas huruf kecil tidak ditandai.
-pub fn looks_sensitive(text: &str) -> bool {
-    let t = text.trim();
-    if t.is_empty() {
-        return false;
-    }
-    if t.contains("-----BEGIN") {
-        return true;
-    }
-    for prefix in ["sk-", "ghp_", "gho_", "AKIA", "xoxb-"] {
-        if t.starts_with(prefix) {
-            return true;
-        }
-    }
-    // JWT: tiga bagian dipisah titik, diawali eyJ, tanpa spasi.
-    if t.starts_with("eyJ") && !t.chars().any(char::is_whitespace) && t.matches('.').count() == 2 {
-        return true;
-    }
-    // Pola kartu: hanya digit, spasi, dan strip; total 13-19 digit.
-    if t.chars().all(|c| c.is_ascii_digit() || c == ' ' || c == '-')
-        && t.chars().next().is_some_and(|c| c.is_ascii_digit())
-        && t.chars().last().is_some_and(|c| c.is_ascii_digit())
-    {
-        let digits = t.chars().filter(|c| c.is_ascii_digit()).count();
-        if (13..=19).contains(&digits) {
-            return true;
-        }
-    }
-    let has_space = t.chars().any(char::is_whitespace);
-    if has_space {
-        return false;
-    }
-    // URL pendek bukan rahasia, kecuali membawa parameter token.
-    let lower = t.to_ascii_lowercase();
-    if (lower.starts_with("http://") || lower.starts_with("https://"))
-        && t.len() < 80
-        && !lower.contains("token=")
-        && !lower.contains("key=")
-        && !lower.contains("password")
-    {
-        return false;
-    }
-    // Alamat surel biasa.
-    if let Some((local, domain)) = t.split_once('@') {
-        if !local.is_empty()
-            && domain.contains('.')
-            && !domain.contains('@')
-            && t.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "._%+-@".contains(c))
-        {
-            return false;
-        }
-    }
-    // Slug atau nama berkas huruf kecil dengan pemisah, mis.
-    // "laporan-bulanan-2026.pdf", bukan token.
-    if t.chars()
-        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
-        && t.chars().any(|c| "._-".contains(c))
-    {
-        return false;
-    }
-    // Token panjang tanpa spasi: campuran huruf dan angka/simbol.
-    let char_count = t.chars().count();
-    if char_count >= 20 {
-        let has_alpha = t.chars().any(|c| c.is_alphabetic());
-        let has_digit_or_symbol = t.chars().any(|c| !c.is_alphabetic());
-        if has_alpha && has_digit_or_symbol {
-            return true;
-        }
-    }
-    false
-}
-
 fn text_preview(body: &str) -> String {
-    if looks_sensitive(body) {
-        return "Tersembunyi: terlihat seperti sandi atau token".to_string();
-    }
     let one_line = body.split_whitespace().collect::<Vec<_>>().join(" ");
     if one_line.chars().count() > 120 {
         let cut: String = one_line.chars().take(120).collect();
@@ -680,8 +601,8 @@ fn text_preview(body: &str) -> String {
 
 fn image_preview(width: Option<i64>, height: Option<i64>) -> String {
     match (width, height) {
-        (Some(w), Some(h)) => format!("Gambar {w}x{h}"),
-        _ => "Gambar".to_string(),
+        (Some(w), Some(h)) => format!("{} {w}x{h}", tr("Gambar", "Image")),
+        _ => tr("Gambar", "Image").to_string(),
     }
 }
 
@@ -793,33 +714,54 @@ pub fn insert_history_image(
     Ok(id)
 }
 
-/// Daftar riwayat: disematkan dulu, lalu terbaru. Query mencari isi
-/// teks (LIKE); gambar hanya ikut tampil bila query kosong.
-pub fn list_history(db: &Db, query: Option<&str>) -> Result<Vec<HistoryEntry>, String> {
+/// Satu halaman riwayat untuk UI. Entri disematkan selalu penuh di
+/// awal halaman pertama dan di luar hitungan `limit`; entri biasa
+/// diambil per halaman. `has_more` berarti masih ada entri biasa
+/// sesudah halaman ini.
+#[derive(Debug, Serialize, Clone)]
+pub struct HistoryPage {
+    pub entries: Vec<HistoryEntry>,
+    pub has_more: bool,
+    pub next_offset: i64,
+}
+
+/// Daftar riwayat per halaman: disematkan dulu, lalu terbaru. Query
+/// mencari isi teks (LIKE); gambar hanya ikut tampil bila query kosong.
+pub fn list_history(
+    db: &Db,
+    query: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> Result<HistoryPage, String> {
     let q = query.map(str::trim).filter(|s| !s.is_empty());
+    let limit = limit.clamp(1, 300);
+    let offset = offset.max(0);
     // substr membatasi isi teks yang ditarik untuk daftar; pratinjau
-    // dan cek sensitif cukup dari potongan awal ini. Isi lengkap
-    // dicek lagi di get_history sebelum ditampilkan.
+    // daftar cukup dari potongan awal ini.
     let cols = "id, kind, substr(body, 1, 4000), source_app, created_at, pinned, width, height";
-    let order = "ORDER BY pinned DESC, created_at DESC, id DESC LIMIT 300";
-    let mut out = Vec::new();
-    let mut collect = |rows: &mut rusqlite::Rows<'_>| -> Result<(), String> {
+    let like = q.map(|raw| {
+        let escaped = raw
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        format!("%{escaped}%")
+    });
+
+    fn collect(rows: &mut rusqlite::Rows<'_>, out: &mut Vec<HistoryEntry>) -> Result<(), String> {
         while let Some(row) = rows.next().map_err(|e| e.to_string())? {
             let kind: String = row.get(1).map_err(|e| e.to_string())?;
             let body: Option<String> = row.get(2).map_err(|e| e.to_string())?;
             let width: Option<i64> = row.get(6).map_err(|e| e.to_string())?;
             let height: Option<i64> = row.get(7).map_err(|e| e.to_string())?;
-            let (preview, sensitive) = if kind == "image" {
-                (image_preview(width, height), false)
+            let preview = if kind == "image" {
+                image_preview(width, height)
             } else {
-                let body = body.unwrap_or_default();
-                (text_preview(&body), looks_sensitive(&body))
+                text_preview(&body.unwrap_or_default())
             };
             out.push(HistoryEntry {
                 id: row.get(0).map_err(|e| e.to_string())?,
                 kind,
                 preview,
-                sensitive,
                 source_app: row.get(3).map_err(|e| e.to_string())?,
                 created_at: row.get(4).map_err(|e| e.to_string())?,
                 pinned: row.get::<_, i64>(5).map_err(|e| e.to_string())? != 0,
@@ -828,30 +770,68 @@ pub fn list_history(db: &Db, query: Option<&str>) -> Result<Vec<HistoryEntry>, S
             });
         }
         Ok(())
-    };
-    match q {
-        Some(raw) => {
-            let escaped = raw
-                .replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_");
-            let like = format!("%{escaped}%");
-            let sql = format!(
-                "SELECT {cols} FROM history
-                 WHERE kind = 'text' AND body LIKE ?1 ESCAPE '\\' {order}"
-            );
-            let mut stmt = db.conn.prepare(&sql).map_err(|e| e.to_string())?;
-            let mut rows = stmt.query(params![like]).map_err(|e| e.to_string())?;
-            collect(&mut rows)?;
-        }
-        None => {
-            let sql = format!("SELECT {cols} FROM history {order}");
-            let mut stmt = db.conn.prepare(&sql).map_err(|e| e.to_string())?;
-            let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
-            collect(&mut rows)?;
-        }
     }
-    Ok(out)
+
+    let mut entries = Vec::new();
+    // Disematkan: penuh, hanya di halaman pertama, di luar hitungan.
+    if offset == 0 {
+        let sql = if like.is_some() {
+            format!(
+                "SELECT {cols} FROM history
+                 WHERE pinned = 1 AND kind = 'text' AND body LIKE ?1 ESCAPE '\\'
+                 ORDER BY created_at DESC, id DESC"
+            )
+        } else {
+            format!(
+                "SELECT {cols} FROM history WHERE pinned = 1
+                 ORDER BY created_at DESC, id DESC"
+            )
+        };
+        let mut stmt = db.conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let mut rows = match &like {
+            Some(like) => stmt.query(params![like]).map_err(|e| e.to_string())?,
+            None => stmt.query([]).map_err(|e| e.to_string())?,
+        };
+        collect(&mut rows, &mut entries)?;
+    }
+
+    // Entri biasa: ambil satu lebih banyak untuk tahu has_more.
+    let sql = if like.is_some() {
+        format!(
+            "SELECT {cols} FROM history
+             WHERE pinned = 0 AND kind = 'text' AND body LIKE ?1 ESCAPE '\\'
+             ORDER BY created_at DESC, id DESC LIMIT ?2 OFFSET ?3"
+        )
+    } else {
+        format!(
+            "SELECT {cols} FROM history WHERE pinned = 0
+             ORDER BY created_at DESC, id DESC LIMIT ?1 OFFSET ?2"
+        )
+    };
+    let mut page = Vec::new();
+    {
+        let mut stmt = db.conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let mut rows = match &like {
+            Some(like) => stmt
+                .query(params![like, limit + 1, offset])
+                .map_err(|e| e.to_string())?,
+            None => stmt
+                .query(params![limit + 1, offset])
+                .map_err(|e| e.to_string())?,
+        };
+        collect(&mut rows, &mut page)?;
+    }
+    let has_more = page.len() as i64 > limit;
+    if has_more {
+        page.truncate(limit as usize);
+    }
+    let loaded = page.len() as i64;
+    entries.extend(page);
+    Ok(HistoryPage {
+        entries,
+        has_more,
+        next_offset: offset + loaded,
+    })
 }
 
 pub fn get_history(db: &Db, id: i64) -> Result<Option<HistoryRow>, String> {
@@ -1025,7 +1005,7 @@ mod tests {
         for i in 0..205 {
             insert_history_text(&db, &format!("teks nomor {i}"), None).expect("catat");
         }
-        let entries = list_history(&db, None).expect("daftar");
+        let entries = list_history(&db, None, 300, 0).expect("daftar").entries;
         assert_eq!(entries.len() as i64, HISTORY_TEXT_MAX);
         assert!(entries.iter().any(|e| e.id == pinned && e.pinned));
         // Yang paling lama tidak disematkan terbuang, yang terbaru tinggal.
@@ -1041,7 +1021,7 @@ mod tests {
         for i in 0..55u8 {
             insert_history_image(&db, &[i; 16], None, Some(4), Some(4)).expect("catat gambar");
         }
-        let entries = list_history(&db, None).expect("daftar");
+        let entries = list_history(&db, None, 300, 0).expect("daftar").entries;
         assert_eq!(entries.len() as i64, HISTORY_IMAGE_MAX);
         assert!(entries.iter().all(|e| e.kind == "image"));
         assert_eq!(entries[0].preview, "Gambar 4x4");
@@ -1053,12 +1033,12 @@ mod tests {
         let a = insert_history_text(&db, "isi sama", None).expect("a");
         let b = insert_history_text(&db, "isi sama", None).expect("b");
         assert_eq!(a, b);
-        assert_eq!(list_history(&db, None).expect("daftar").len(), 1);
+        assert_eq!(list_history(&db, None, 300, 0).expect("daftar").entries.len(), 1);
         insert_history_text(&db, "isi lain", None).expect("lain");
         // Tidak lagi berurutan: dicatat sebagai entri baru.
         let c = insert_history_text(&db, "isi sama", None).expect("c");
         assert_ne!(c, a);
-        assert_eq!(list_history(&db, None).expect("daftar").len(), 3);
+        assert_eq!(list_history(&db, None, 300, 0).expect("daftar").entries.len(), 3);
 
         let img_a = insert_history_image(&db, &[7u8; 8], None, None, None).expect("gambar a");
         let img_b = insert_history_image(&db, &[7u8; 8], None, None, None).expect("gambar b");
@@ -1072,58 +1052,55 @@ mod tests {
         let pinned = insert_history_text(&db, "catatan penting", None).expect("penting");
         toggle_history_pin(&db, pinned, true).expect("pin");
         insert_history_image(&db, &[1u8; 8], None, Some(2), Some(2)).expect("gambar");
-        let hits = list_history(&db, Some("belanja")).expect("cari");
+        let hits = list_history(&db, Some("belanja"), 20, 0).expect("cari").entries;
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].kind, "text");
         // Query tidak mengembalikan gambar.
-        let hits = list_history(&db, Some("catatan")).expect("cari catatan");
+        let hits = list_history(&db, Some("catatan"), 20, 0).expect("cari catatan").entries;
         assert_eq!(hits.len(), 2);
         clear_history(&db).expect("bersihkan");
-        let left = list_history(&db, None).expect("daftar");
+        let left = list_history(&db, None, 20, 0).expect("daftar").entries;
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].id, pinned);
     }
 
     #[test]
-    fn sensitive_detection_positive() {
-        assert!(looks_sensitive("sk-abc123def456ghi789jkl"));
-        assert!(looks_sensitive("ghp_abc123def456ghi789jkl012"));
-        assert!(looks_sensitive("gho_abc123def456ghi789jkl012"));
-        assert!(looks_sensitive("AKIAIOSFODNN7EXAMPLE"));
-        assert!(looks_sensitive("xoxb-123456789012-abcdefghijkl"));
-        assert!(looks_sensitive(
-            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3AAAAA"
-        ));
-        assert!(looks_sensitive("4111 1111 1111 1111"));
-        assert!(looks_sensitive("4111-1111-1111-1111"));
-        assert!(looks_sensitive("-----BEGIN PRIVATE KEY-----"));
-        assert!(looks_sensitive("aB3$xY9!qW7#eR5&tY2*uI8"));
-        assert!(looks_sensitive("0123456789abcdef0123456789abcdef"));
-    }
-
-    #[test]
-    fn sensitive_detection_negative() {
-        assert!(!looks_sensitive("Selamat pagi, terima kasih atas pesannya."));
-        assert!(!looks_sensitive("halo dunia"));
-        assert!(!looks_sensitive("https://contoh.id/artikel-baru"));
-        assert!(!looks_sensitive("nama.panjang@contoh.co.id"));
-        assert!(!looks_sensitive("0812-3456-7890"));
-        assert!(!looks_sensitive("laporan-bulanan-desember-2026.pdf"));
-        assert!(!looks_sensitive("aaaaaaaaaaaaaaaaaaaaaaaa"));
-        assert!(!looks_sensitive(""));
-        assert!(!looks_sensitive("   "));
-    }
-
-    #[test]
-    fn sensitive_preview_is_masked() {
+    fn history_pages_of_twenty_pinned_outside_count() {
         let db = test_db();
-        insert_history_text(&db, "sk-abc123def456ghi789jkl", None).expect("catat");
-        let entries = list_history(&db, None).expect("daftar");
-        assert_eq!(entries.len(), 1);
-        assert!(entries[0].sensitive);
-        assert_eq!(
-            entries[0].preview,
-            "Tersembunyi: terlihat seperti sandi atau token"
-        );
+        let pinned = insert_history_text(&db, "catatan disematkan", None).expect("semat");
+        toggle_history_pin(&db, pinned, true).expect("pin");
+        for i in 0..45 {
+            insert_history_text(&db, &format!("catatan nomor {i}"), None).expect("catat");
+        }
+        let first = list_history(&db, None, 20, 0).expect("halaman 1");
+        assert_eq!(first.entries.len(), 21); // 1 disematkan + 20 biasa
+        assert_eq!(first.entries[0].id, pinned);
+        assert!(first.has_more);
+        assert_eq!(first.next_offset, 20);
+        let second = list_history(&db, None, 20, first.next_offset).expect("halaman 2");
+        assert_eq!(second.entries.len(), 20);
+        assert!(second.entries.iter().all(|e| !e.pinned));
+        assert!(second.has_more);
+        let third = list_history(&db, None, 20, second.next_offset).expect("halaman 3");
+        assert_eq!(third.entries.len(), 5);
+        assert!(!third.has_more);
+        // Tidak ada yang dobel antar halaman.
+        let mut ids: Vec<i64> = first
+            .entries
+            .iter()
+            .chain(second.entries.iter())
+            .chain(third.entries.iter())
+            .map(|e| e.id)
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 46);
+        // Pencarian juga per halaman, disematkan cocok tetap di luar hitungan.
+        let hits = list_history(&db, Some("catatan"), 20, 0).expect("cari 1");
+        assert_eq!(hits.entries.len(), 21);
+        assert!(hits.has_more);
+        let hits2 = list_history(&db, Some("catatan"), 20, hits.next_offset).expect("cari 2");
+        assert_eq!(hits2.entries.len(), 20);
+        assert!(hits2.entries.iter().all(|e| !e.pinned));
     }
 }

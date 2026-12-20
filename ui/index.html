@@ -11,21 +11,21 @@
     <aside class="sidebar">
       <h1>Blitzeur</h1>
       <p class="sub" id="sub-hint">Templat teks cepat. Tekan Ctrl+U di aplikasi mana pun, pilih, Enter.</p>
-      <nav class="main-nav" aria-label="Halaman">
-        <button type="button" class="nav-row sel" data-page="templates">Templat</button>
-        <button type="button" class="nav-row" data-page="history">Riwayat</button>
-        <button type="button" class="nav-row" data-page="settings">Pengaturan</button>
+      <nav class="main-nav" data-i18n-aria="navAria">
+        <button type="button" class="nav-row sel" data-page="templates" data-i18n="navTemplates">Templat</button>
+        <button type="button" class="nav-row" data-page="history" data-i18n="navHistory">Riwayat</button>
+        <button type="button" class="nav-row" data-page="settings" data-i18n="navSettings">Pengaturan</button>
       </nav>
       <div id="folder-section">
-        <h2>Folder</h2>
+        <h2 data-i18n="folderHeading">Folder</h2>
         <div id="folders"></div>
         <div class="folder-tools">
-          <input id="new-folder" type="text" placeholder="Folder baru" autocomplete="off">
-          <button id="add-folder" type="button">Tambah</button>
+          <input id="new-folder" type="text" data-i18n-placeholder="newFolderPlaceholder" autocomplete="off">
+          <button id="add-folder" type="button" data-i18n="add">Tambah</button>
         </div>
         <div class="folder-tools">
-          <button id="rename-folder" type="button" class="ghost">Ganti nama</button>
-          <button id="delete-folder" type="button" class="ghost">Hapus folder</button>
+          <button id="rename-folder" type="button" class="ghost" data-i18n="rename">Ganti nama</button>
+          <button id="delete-folder" type="button" class="ghost" data-i18n="deleteFolder">Hapus folder</button>
         </div>
       </div>
       <p class="hint" id="hint">Ctrl+U membuka panel cepat.
@@ -38,37 +38,37 @@ Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.</p>
       <div id="page-templates" class="page page-templates">
         <section class="item-col">
           <div class="toolbar">
-            <input id="search" type="text" placeholder="Cari templat..." autocomplete="off" spellcheck="false">
-            <button id="new-item" type="button" class="primary">Templat baru</button>
+            <input id="search" type="text" data-i18n-placeholder="searchTemplatesPlaceholder" autocomplete="off" spellcheck="false">
+            <button id="new-item" type="button" class="primary" data-i18n="newTemplate">Templat baru</button>
           </div>
           <div id="items" class="item-list"></div>
         </section>
 
         <section class="editor">
-          <h2 id="editor-title">Templat baru</h2>
-          <label for="f-name">Nama</label>
-          <input id="f-name" type="text" placeholder="Contoh: salam pembuka" autocomplete="off">
-          <label for="f-folder">Folder</label>
+          <h2 id="editor-title" data-i18n="newTemplate">Templat baru</h2>
+          <label for="f-name" data-i18n="nameLabel">Nama</label>
+          <input id="f-name" type="text" data-i18n-placeholder="namePlaceholder" autocomplete="off">
+          <label for="f-folder" data-i18n="folderLabel">Folder</label>
           <select id="f-folder"></select>
-          <label for="f-body">Isi teks</label>
-          <textarea id="f-body" placeholder="Teks yang akan ditempel..."></textarea>
+          <label for="f-body" data-i18n="bodyLabel">Isi teks</label>
+          <textarea id="f-body" data-i18n-placeholder="bodyPlaceholder"></textarea>
           <div class="macro-tools">
-            <button id="insert-macro" type="button">Sisipkan makro</button>
-            <span class="macro-tools-note">Makro diolah saat menempel, misalnya tanggal hari ini atau pilihan daftar.</span>
+            <button id="insert-macro" type="button" data-i18n="insertMacro">Sisipkan makro</button>
+            <span class="macro-tools-note" data-i18n="macroToolsNote">Makro diolah saat menempel, misalnya tanggal hari ini atau pilihan daftar.</span>
           </div>
           <div id="macro-menu" class="macro-menu" hidden></div>
-          <label for="macro-preview">Pratinjau hasil</label>
+          <label for="macro-preview" data-i18n="previewResultLabel">Pratinjau hasil</label>
           <div id="macro-preview" class="macro-preview"></div>
           <p id="macro-warning" class="macro-warning" hidden></p>
           <label class="check">
             <input id="f-pinned" type="checkbox">
-            Sematkan di atas panel
+            <span data-i18n="pinOnPanel">Sematkan di atas panel</span>
           </label>
           <div class="actions">
-            <button id="save" type="button" class="primary">Simpan</button>
-            <button id="copy" type="button">Salin isi</button>
+            <button id="save" type="button" class="primary" data-i18n="save">Simpan</button>
+            <button id="copy" type="button" data-i18n="copyContent">Salin isi</button>
             <span class="spacer"></span>
-            <button id="delete" type="button" class="danger">Hapus</button>
+            <button id="delete" type="button" class="danger" data-i18n="delete">Hapus</button>
           </div>
           <p id="status" class="status"></p>
         </section>
@@ -78,25 +78,25 @@ Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.</p>
       <div id="page-history" class="page page-history" hidden>
         <section class="item-col">
           <div class="toolbar">
-            <input id="hist-search" type="text" placeholder="Cari riwayat..." autocomplete="off" spellcheck="false">
-            <button id="hist-pause" type="button">Jeda pencatatan</button>
+            <input id="hist-search" type="text" data-i18n-placeholder="searchHistoryPlaceholder" autocomplete="off" spellcheck="false">
+            <button id="hist-pause" type="button" data-i18n="pauseRecording">Jeda pencatatan</button>
           </div>
           <div id="hist-list" class="item-list"></div>
           <div class="hist-foot">
-            <button id="hist-clear" type="button" class="danger">Bersihkan riwayat</button>
-            <span class="hist-foot-note">Yang disematkan tetap tersimpan.</span>
+            <button id="hist-clear" type="button" class="danger" data-i18n="clearHistory">Bersihkan riwayat</button>
+            <span class="hist-foot-note" data-i18n="pinnedKept">Yang disematkan tetap tersimpan.</span>
           </div>
         </section>
 
         <section class="editor hist-preview">
-          <h2 id="hist-prev-title">Riwayat clipboard</h2>
+          <h2 id="hist-prev-title" data-i18n="historyBranch">Riwayat clipboard</h2>
           <p id="hist-prev-meta" class="preview-meta-line"></p>
           <div id="hist-prev-body" class="hist-prev-body"></div>
           <div class="actions">
-            <button id="hist-pin" type="button">Sematkan</button>
-            <button id="hist-copy" type="button">Salin</button>
+            <button id="hist-pin" type="button" data-i18n="pin">Sematkan</button>
+            <button id="hist-copy" type="button" data-i18n="copy">Salin</button>
             <span class="spacer"></span>
-            <button id="hist-delete" type="button" class="danger">Hapus</button>
+            <button id="hist-delete" type="button" class="danger" data-i18n="delete">Hapus</button>
           </div>
           <p id="hist-status" class="status"></p>
         </section>
@@ -104,43 +104,49 @@ Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.</p>
 
       <!-- Halaman Pengaturan -->
       <div id="page-settings" class="page page-settings" hidden>
-        <h2>Pengaturan</h2>
+        <h2 data-i18n="settingsHeading">Pengaturan</h2>
 
         <section class="settings-block">
-          <h3>Hotkey</h3>
-          <label for="hk-panel">Panel cepat</label>
+          <h3 data-i18n="languageHeading">Bahasa</h3>
+          <label for="language" data-i18n="languageLabel">Bahasa antarmuka</label>
+          <select id="language">
+            <option value="id">Indonesia</option>
+            <option value="en">English</option>
+          </select>
+          <p class="settings-note" data-i18n="languageNote">Berlaku langsung di panel, jendela utama, menu tray, dan nama hari/bulan makro.</p>
+          <p id="language-status" class="status"></p>
+        </section>
+
+        <section class="settings-block">
+          <h3 data-i18n="hotkeyHeading">Hotkey</h3>
+          <label for="hk-panel" data-i18n="quickPanel">Panel cepat</label>
           <input id="hk-panel" class="hotkey-input" type="text" readonly autocomplete="off">
-          <label for="hk-last">Tempel item terakhir</label>
+          <label for="hk-last" data-i18n="pasteLastItem">Tempel item terakhir</label>
           <input id="hk-last" class="hotkey-input" type="text" readonly autocomplete="off">
-          <p class="settings-note">Klik kolomnya, lalu tekan kombinasi tombol. Wajib ada tombol pengubah: Ctrl, Alt, Shift, atau Win. Tekan Esc untuk batal.</p>
+          <p class="settings-note" data-i18n="hotkeyNote">Klik kolomnya, lalu tekan kombinasi tombol. Wajib ada tombol pengubah: Ctrl, Alt, Shift, atau Win. Tekan Esc untuk batal.</p>
           <div class="actions">
-            <button id="hk-reset" type="button">Kembalikan ke Ctrl+U dan Ctrl+O</button>
+            <button id="hk-reset" type="button" data-i18n="resetHotkeys">Kembalikan ke Ctrl+U dan Ctrl+O</button>
           </div>
           <p id="hk-status" class="status"></p>
         </section>
 
         <section class="settings-block">
-          <h3>Riwayat clipboard</h3>
+          <h3 data-i18n="historyHeading">Riwayat clipboard</h3>
           <label class="check">
             <input id="hist-enabled" type="checkbox">
-            Catat riwayat clipboard
+            <span data-i18n="recordHistory">Catat riwayat clipboard</span>
           </label>
           <div class="actions">
-            <button id="hist-pause-settings" type="button">Jeda pencatatan</button>
+            <button id="hist-pause-settings" type="button" data-i18n="pauseRecording">Jeda pencatatan</button>
             <span id="hist-state" class="settings-note inline"></span>
           </div>
-          <p class="settings-note">
-            Riwayat tersimpan lokal di laptop ini dan tidak dikirim ke mana pun.
-            Teks yang mirip sandi atau token disamarkan di daftar dan pratinjau.
-            Gambar di atas 10 MB tidak dicatat.
-            Batasnya 200 teks dan 50 gambar; yang paling lama terhapus otomatis, kecuali yang disematkan.
-            Jeda menghentikan pencatatan sementara tanpa menghapus riwayat yang sudah ada.
-          </p>
+          <p class="settings-note" data-i18n="historySettingsNote">Riwayat tersimpan lokal di laptop ini dan tidak dikirim ke mana pun. Gambar di atas 10 MB tidak dicatat. Batasnya 200 teks dan 50 gambar; yang paling lama terhapus otomatis, kecuali yang disematkan. Jeda menghentikan pencatatan sementara tanpa menghapus riwayat yang sudah ada.</p>
           <p id="settings-status" class="status"></p>
         </section>
       </div>
     </div>
   </div>
+  <script src="i18n.js"></script>
   <script src="bridge.js"></script>
   <script src="main.js"></script>
 </body>

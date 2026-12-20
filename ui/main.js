@@ -1,6 +1,7 @@
 // Jendela utama: halaman Templat, Riwayat, dan Pengaturan.
 (function () {
   var invoke = window.BZ.invoke;
+  var t = window.BZ.t;
 
   // --- Elemen halaman Templat ---
   var foldersEl = document.getElementById("folders");
@@ -40,6 +41,8 @@
   var hkResetBtn = document.getElementById("hk-reset");
   var hkStatusEl = document.getElementById("hk-status");
   var histEnabledEl = document.getElementById("hist-enabled");
+  var languageEl = document.getElementById("language");
+  var languageStatusEl = document.getElementById("language-status");
   var histPauseSettingsBtn = document.getElementById("hist-pause-settings");
   var histStateEl = document.getElementById("hist-state");
   var settingsStatusEl = document.getElementById("settings-status");
@@ -63,13 +66,15 @@
   var capturing = null; // "panel" | "last" | null
 
   var histEntries = [];
+  var histHasMore = false;
+  var histNextOffset = 0;
+  var histLoadingMore = false;
   var selectedHistId = null;
   var histDebounce = null;
   var histLoadSeq = 0;
   var histPreviewKey = null;
   var histPreviewToken = 0;
   var histPreviewCache = {};
-  var histRevealed = false;
   var confirmClear = false;
   var confirmDeleteHist = false;
 
@@ -103,23 +108,23 @@
       btn.addEventListener("click", function () {
         activeFolder = value;
         confirmDeleteFolder = false;
-        deleteFolderBtn.textContent = "Hapus folder";
+        deleteFolderBtn.textContent = t("deleteFolder");
         renderFolders();
         renderItems();
       });
       foldersEl.appendChild(btn);
     }
 
-    addRow("Semua templat", null, null);
+    addRow(t("allTemplates"), null, null);
     folders.forEach(function (f) { addRow(f.name, f.id, f.item_count); });
-    addRow("Tanpa folder", 0, noFolder);
+    addRow(t("noFolder"), 0, noFolder);
 
     // Pilihan folder di editor.
     var current = folderEl.value;
     folderEl.innerHTML = "";
     var none = document.createElement("option");
     none.value = "";
-    none.textContent = "Tanpa folder";
+    none.textContent = t("noFolder");
     folderEl.appendChild(none);
     folders.forEach(function (f) {
       var opt = document.createElement("option");
@@ -152,7 +157,7 @@
     if (item.pinned) {
       var pin = document.createElement("span");
       pin.className = "pin";
-      pin.textContent = "disematkan";
+      pin.textContent = t("pinnedTag");
       t.appendChild(pin);
     }
     btn.appendChild(t);
@@ -166,7 +171,7 @@
     m.className = "m";
     var parts = [];
     if (item.folder_name) parts.push(item.folder_name);
-    parts.push(item.use_count > 0 ? "dipakai " + item.use_count + "x" : "belum dipakai");
+    parts.push(item.use_count > 0 ? t("usedTimes", { count: item.use_count }) : t("neverUsed"));
     m.textContent = parts.join(" · ");
     btn.appendChild(m);
 
@@ -188,7 +193,7 @@
     if (rows.length === 0 && searchEl.value.trim()) {
       var emptySearch = document.createElement("div");
       emptySearch.className = "list-empty";
-      emptySearch.textContent = "Tidak ada templat yang cocok dengan pencarian.";
+      emptySearch.textContent = t("noTemplateMatch");
       itemsEl.appendChild(emptySearch);
       return;
     }
@@ -212,7 +217,7 @@
     if (branches.length === 0) {
       var empty = document.createElement("div");
       empty.className = "list-empty";
-      empty.textContent = "Belum ada templat di sini. Buat lewat tombol Templat baru.";
+      empty.textContent = t("noTemplateHere");
       itemsEl.appendChild(empty);
       return;
     }
@@ -239,7 +244,7 @@
         if (row.open && branch.children.length === 0) {
           var note = document.createElement("div");
           note.className = "list-empty small tree-note";
-          note.textContent = "Folder ini masih kosong.";
+          note.textContent = t("folderEmpty");
           itemsEl.appendChild(note);
         }
       } else {
@@ -263,8 +268,8 @@
   function editItem(item) {
     editingId = item.id;
     confirmDelete = false;
-    deleteBtn.textContent = "Hapus";
-    titleEl.textContent = "Ubah templat";
+    deleteBtn.textContent = t("delete");
+    titleEl.textContent = t("editTemplate");
     nameEl.value = item.name;
     bodyEl.value = item.body;
     pinnedEl.checked = !!item.pinned;
@@ -278,8 +283,8 @@
   function newItem() {
     editingId = null;
     confirmDelete = false;
-    deleteBtn.textContent = "Hapus";
-    titleEl.textContent = "Templat baru";
+    deleteBtn.textContent = t("delete");
+    titleEl.textContent = t("newTemplate");
     nameEl.value = "";
     bodyEl.value = "";
     pinnedEl.checked = false;
@@ -295,25 +300,47 @@
 
   // ---------- makro di editor ----------
 
-  var MACRO_CHOICES = [
-    ["Tanggal hari ini", "%ExTime(#d #B #Y)%"],
-    ["Tanggal dan jam sekarang", "%ExTime(#c)%"],
-    ["Jam sekarang", "%ExTime(#H:#M)%"],
-    ["Hari dan tanggal lengkap", "%ExTime(#A, #d #B #Y)%"],
-    ["Tanggal besok", "%ExTime(+1d;#d #B #Y)%"],
-    ["Format tanggal bebas", "%ExTime(#Y-#m-#d)%"],
-    ["Pilihan daftar saat menempel", "%List(\npilihan satu\npilihan dua\n)%"],
-    ["Satu baris acak dari daftar", "%RandomFromList(\nsatu\ndua\ntiga\n)%"],
-    ["Angka acak 1 sampai 100", "%RandomNumber(1,100)%"],
-    ["Isi clipboard sekarang", "%Clip()%"],
-    ["Riwayat clipboard terbaru", "%Clip(1)%"],
-    ["Ketik per karakter (Print)", "%Print(teks yang diketik)%"],
-    ["Tekan Tab", "%Control(TAB)%"],
-    ["Tekan Enter", "%Control(ENTER)%"],
-    ["Jeda setengah detik", "%Control(@500)%"],
-    ["Buka alamat web atau file", "%Open(https://example.com)%"],
-    ["Komentar, tidak ditempel", "%Remark(catatan)%"],
-  ];
+  function macroChoices() {
+    return [
+      [t("macroToday"), "%ExTime(#d #B #Y)%"],
+      [t("macroDateTimeNow"), "%ExTime(#c)%"],
+      [t("macroTimeNow"), "%ExTime(#H:#M)%"],
+      [t("macroFullDayDate"), "%ExTime(#A, #d #B #Y)%"],
+      [t("macroTomorrow"), "%ExTime(+1d;#d #B #Y)%"],
+      [t("macroCustomDate"), "%ExTime(#Y-#m-#d)%"],
+      [t("macroListChoice"), "%List(\n" + t("macroListSample1") + "\n" + t("macroListSample2") + "\n)%"],
+      [t("macroRandomLine"), "%RandomFromList(\n" + t("macroRandomSample1") + "\n" + t("macroRandomSample2") + "\n" + t("macroRandomSample3") + "\n)%"],
+      [t("macroRandomNumber"), "%RandomNumber(1,100)%"],
+      [t("macroClipNow"), "%Clip()%"],
+      [t("macroClipLatest"), "%Clip(1)%"],
+      [t("macroPrint"), "%Print(" + t("macroPrintSample") + ")%"],
+      [t("macroPressTab"), "%Control(TAB)%"],
+      [t("macroPressEnter"), "%Control(ENTER)%"],
+      [t("macroPauseHalf"), "%Control(@500)%"],
+      [t("macroOpen"), "%Open(https://example.com)%"],
+      [t("macroRemark"), "%Remark(" + t("macroRemarkSample") + ")%"],
+    ];
+  }
+
+  function renderMacroMenu() {
+    macroMenuEl.innerHTML = "";
+    macroChoices().forEach(function (choice) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "macro-menu-row";
+      var label = document.createElement("span");
+      label.textContent = choice[0];
+      btn.appendChild(label);
+      var syntax = document.createElement("code");
+      syntax.textContent = choice[1].replace(/\n/g, " ");
+      btn.appendChild(syntax);
+      btn.addEventListener("click", function () {
+        macroMenuEl.hidden = true;
+        insertAtCursor(choice[1]);
+      });
+      macroMenuEl.appendChild(btn);
+    });
+  }
 
   function insertAtCursor(text) {
     var start = bodyEl.selectionStart || 0;
@@ -325,22 +352,7 @@
     updateMacroPreview();
   }
 
-  MACRO_CHOICES.forEach(function (choice) {
-    var btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "macro-menu-row";
-    var label = document.createElement("span");
-    label.textContent = choice[0];
-    btn.appendChild(label);
-    var syntax = document.createElement("code");
-    syntax.textContent = choice[1].replace(/\n/g, " ");
-    btn.appendChild(syntax);
-    btn.addEventListener("click", function () {
-      macroMenuEl.hidden = true;
-      insertAtCursor(choice[1]);
-    });
-    macroMenuEl.appendChild(btn);
-  });
+  renderMacroMenu();
 
   document.getElementById("insert-macro").addEventListener("click", function () {
     macroMenuEl.hidden = !macroMenuEl.hidden;
@@ -355,11 +367,10 @@
       invoke("preview_macro", { body: bodyEl.value })
         .then(function (data) {
           if (token !== macroPreviewToken) return;
-          macroPreviewEl.textContent = data.text || "(kosong)";
+          macroPreviewEl.textContent = data.text || t("empty");
           if (data.unknown && data.unknown.length) {
             macroWarningEl.hidden = false;
-            macroWarningEl.textContent = "Makro tidak dikenal, akan ditempel apa adanya: " +
-              data.unknown.join(", ");
+macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(", ") });
           } else {
             macroWarningEl.hidden = true;
             macroWarningEl.textContent = "";
@@ -383,25 +394,25 @@
       pinned: pinnedEl.checked,
     }).then(function (id) {
       editingId = id;
-      titleEl.textContent = "Ubah templat";
-      setStatus("Tersimpan.");
+      titleEl.textContent = t("editTemplate");
+      setStatus(t("saved"));
       return load();
     }).catch(fail);
   });
 
   document.getElementById("copy").addEventListener("click", function () {
     if (!editingId) {
-      setStatus("Simpan dulu, baru isi bisa disalin.", true);
+      setStatus(t("saveFirstToCopy"), true);
       return;
     }
     invoke("copy_item", { id: editingId, choices: [] })
       .then(function (step) {
         if (step && step.kind === "list") {
           invoke("cancel_macro").catch(function () {});
-          setStatus("Templat ini berisi pilihan daftar. Salin lewat panel cepat supaya pilihannya bisa ditentukan.", true);
+          setStatus(t("listCopyViaPanel"), true);
           return null;
         }
-        setStatus("Hasil olahan templat disalin ke clipboard. Aksi makro tidak dijalankan.");
+        setStatus(t("copiedNoActions"));
         return load();
       })
       .catch(fail);
@@ -409,18 +420,18 @@
 
   deleteBtn.addEventListener("click", function () {
     if (!editingId) {
-      setStatus("Tidak ada templat yang sedang dibuka.", true);
+      setStatus(t("noTemplateOpen"), true);
       return;
     }
     if (!confirmDelete) {
       confirmDelete = true;
-      deleteBtn.textContent = "Yakin hapus?";
+      deleteBtn.textContent = t("confirmDelete");
       return;
     }
     invoke("delete_item", { id: editingId })
       .then(function () {
         newItem();
-        setStatus("Templat dihapus.");
+        setStatus(t("templateDeleted"));
         return load();
       })
       .catch(fail);
@@ -436,7 +447,7 @@
     invoke("save_folder", { id: null, name: input.value })
       .then(function () {
         input.value = "";
-        setStatus("Folder ditambahkan.");
+        setStatus(t("folderAdded"));
         return load();
       })
       .catch(fail);
@@ -444,19 +455,19 @@
 
   document.getElementById("rename-folder").addEventListener("click", function () {
     if (!activeFolder) {
-      setStatus("Pilih folder dulu di daftar kiri.", true);
+      setStatus(t("chooseFolderFirst"), true);
       return;
     }
     var input = document.getElementById("new-folder");
     if (!input.value.trim()) {
-      setStatus("Ketik nama baru di kotak Folder baru, lalu tekan Ganti nama.", true);
+      setStatus(t("typeNewFolderName"), true);
       input.focus();
       return;
     }
     invoke("save_folder", { id: activeFolder, name: input.value })
       .then(function () {
         input.value = "";
-        setStatus("Nama folder diganti.");
+        setStatus(t("folderRenamed"));
         return load();
       })
       .catch(fail);
@@ -464,20 +475,20 @@
 
   deleteFolderBtn.addEventListener("click", function () {
     if (!activeFolder) {
-      setStatus("Pilih folder dulu di daftar kiri.", true);
+      setStatus(t("chooseFolderFirst"), true);
       return;
     }
     if (!confirmDeleteFolder) {
       confirmDeleteFolder = true;
-      deleteFolderBtn.textContent = "Yakin? Templat pindah ke Tanpa folder";
+      deleteFolderBtn.textContent = t("confirmDeleteFolder");
       return;
     }
     invoke("delete_folder", { id: activeFolder })
       .then(function () {
         activeFolder = null;
         confirmDeleteFolder = false;
-        deleteFolderBtn.textContent = "Hapus folder";
-        setStatus("Folder dihapus. Templatnya pindah ke Tanpa folder.");
+        deleteFolderBtn.textContent = t("deleteFolder");
+        setStatus(t("folderDeleted"));
         return load();
       })
       .catch(fail);
@@ -525,12 +536,8 @@
   function updateSidebarHints() {
     var panelLabel = window.BZ.formatHotkey(hotkeyValue("panel"));
     var lastLabel = window.BZ.formatHotkey(hotkeyValue("last"));
-    subHintEl.textContent =
-      "Templat teks cepat. Tekan " + panelLabel + " di aplikasi mana pun, pilih, Enter.";
-    hintEl.textContent =
-      panelLabel + " membuka panel cepat.\n" +
-      lastLabel + " menempel ulang templat terakhir.\n" +
-      "Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.";
+    subHintEl.textContent = t("subHint", { panel: panelLabel });
+    hintEl.textContent = t("sidebarHint", { panel: panelLabel, last: lastLabel });
   }
 
   function updatePauseUI() {
@@ -538,28 +545,39 @@
     var paused = !!(settings && settings.history_paused);
     [histPauseBtn, histPauseSettingsBtn].forEach(function (btn) {
       if (!enabled) {
-        btn.textContent = "Riwayat mati";
+        btn.textContent = t("historyOff");
         btn.disabled = true;
         btn.className = "";
-        btn.title = "Pencatatan riwayat dimatikan di Pengaturan.";
+        btn.title = t("historyOffTitleSettings");
       } else {
         btn.disabled = false;
-        btn.textContent = paused ? "Lanjutkan pencatatan" : "Jeda pencatatan";
+        btn.textContent = paused ? t("resumeRecording") : t("pauseRecording");
         btn.className = paused ? "paused" : "";
         btn.title = paused
-          ? "Pencatatan sedang dijeda. Klik untuk melanjutkan."
-          : "Jeda pencatatan riwayat clipboard.";
+          ? t("pausedTitle")
+          : t("pauseTitle");
       }
     });
     histStateEl.textContent = !enabled
-      ? "Pencatatan mati."
+      ? t("recordingOff")
       : paused
-        ? "Pencatatan sedang dijeda."
-        : "Pencatatan berjalan.";
+        ? t("recordingPaused")
+        : t("recordingRunning");
   }
 
   function applySettings(s) {
     settings = s;
+    window.BZ.setLanguage(s && s.language);
+    if (languageEl) languageEl.value = window.BZ.language();
+    renderFolders();
+    renderMacroMenu();
+    renderHistList();
+    histPreviewKey = null;
+    renderHistPreview();
+    updateHistButtons();
+    if (!confirmDelete) deleteBtn.textContent = t("delete");
+    if (!confirmDeleteFolder) deleteFolderBtn.textContent = t("deleteFolder");
+    titleEl.textContent = editingId ? t("editTemplate") : t("newTemplate");
     settingsLoaded = true;
     closedBranches = {};
     (s.tree_closed || []).forEach(function (key) {
@@ -578,7 +596,7 @@
 
   function refreshSettings() {
     return invoke("get_settings").then(applySettings).catch(function (e) {
-      hkFail("Pengaturan tidak bisa dimuat: " + String(e));
+      hkFail(t("settingsLoadFailed", { error: String(e) }));
     });
   }
 
@@ -591,12 +609,8 @@
       .then(function () {
         settings.history_paused = next;
         updatePauseUI();
-        setStatusEl(histStatusEl, next
-          ? "Pencatatan dijeda. Yang disalin sekarang tidak dicatat."
-          : "Pencatatan dilanjutkan.");
-        setStatusEl(settingsStatusEl, next
-          ? "Pencatatan dijeda."
-          : "Pencatatan dilanjutkan.");
+        setStatusEl(histStatusEl, next ? t("pausedStatus") : t("resumedStatus"));
+        setStatusEl(settingsStatusEl, next ? t("pausedShort") : t("resumedStatus"));
       })
       .catch(reportError)
       .then(function () { pauseBusy = false; });
@@ -611,14 +625,29 @@
         if (settings) settings.history_enabled = enabled;
         updatePauseUI();
         setStatusEl(settingsStatusEl, enabled
-          ? "Pencatatan riwayat dinyalakan."
-          : "Pencatatan riwayat dimatikan. Riwayat yang sudah ada tetap tersimpan.");
+          ? t("historyEnabledStatus")
+          : t("historyDisabledStatus"));
       })
       .catch(function (e) {
         histEnabledEl.checked = !!(settings && settings.history_enabled);
         settingsFail(e);
       });
   });
+
+  if (languageEl) {
+    languageEl.addEventListener("change", function () {
+      invoke("set_language", { language: languageEl.value })
+        .then(function (s) {
+          applySettings(s);
+          updateMacroPreview();
+          setStatusEl(languageStatusEl, t("languageSaved"));
+        })
+        .catch(function (e) {
+          languageEl.value = window.BZ.language();
+          setStatusEl(languageStatusEl, String(e), true);
+        });
+    });
+  }
 
   /* ================= Halaman Riwayat ================= */
 
@@ -634,11 +663,11 @@
     histPinBtn.disabled = !entry;
     histCopyBtn.disabled = !entry;
     histDeleteBtn.disabled = !entry;
-    histPinBtn.textContent = entry && entry.pinned ? "Lepas sematan" : "Sematkan";
+    histPinBtn.textContent = entry && entry.pinned ? t("unpin") : t("pin");
     var hasUnpinned = histEntries.some(function (h) { return !h.pinned; });
     histClearBtn.disabled = !hasUnpinned;
-    if (!confirmClear) histClearBtn.textContent = "Bersihkan riwayat";
-    if (!confirmDeleteHist) histDeleteBtn.textContent = "Hapus";
+    if (!confirmClear) histClearBtn.textContent = t("clearHistory");
+    if (!confirmDeleteHist) histDeleteBtn.textContent = t("delete");
   }
 
   function renderHistList() {
@@ -647,13 +676,13 @@
       var empty = document.createElement("div");
       empty.className = "list-empty";
       if (histSearchEl.value.trim()) {
-        empty.textContent = "Tidak ada riwayat yang cocok dengan pencarian.";
+        empty.textContent = t("noHistoryMatch");
       } else if (settings && !settings.history_enabled) {
-        empty.textContent = "Pencatatan riwayat mati. Nyalakan di halaman Pengaturan.";
+        empty.textContent = t("historyOffSettings");
       } else if (settings && settings.history_paused) {
-        empty.textContent = "Pencatatan sedang dijeda dan riwayat masih kosong. Lanjutkan pencatatan untuk mulai mencatat.";
+        empty.textContent = t("historyPausedEmptyMain");
       } else {
-        empty.textContent = "Belum ada riwayat. Teks dan gambar yang disalin akan muncul di sini.";
+        empty.textContent = t("historyEmpty");
       }
       histListEl.appendChild(empty);
       return;
@@ -672,7 +701,7 @@
       if (hist.pinned) {
         var pin = document.createElement("span");
         pin.className = "pin";
-        pin.textContent = "disematkan";
+        pin.textContent = t("pinnedTag");
         t.appendChild(pin);
       }
       btn.appendChild(t);
@@ -681,14 +710,12 @@
       m.className = "m";
       var parts = [window.BZ.relTime(hist.created_at)];
       if (hist.source_app) parts.push(hist.source_app);
-      if (hist.sensitive) parts.push("disamarkan");
       m.textContent = parts.join(" · ");
       btn.appendChild(m);
 
       btn.addEventListener("click", function () {
         if (selectedHistId !== hist.id) {
           selectedHistId = hist.id;
-          histRevealed = false;
           confirmDeleteHist = false;
         }
         renderHistList();
@@ -697,6 +724,14 @@
       });
       histListEl.appendChild(btn);
     });
+    if (histHasMore) {
+      var more = document.createElement("button");
+      more.type = "button";
+      more.className = "item-row hist-loadmore";
+      more.textContent = t("loadMore");
+      more.addEventListener("click", loadMoreHistory);
+      histListEl.appendChild(more);
+    }
   }
 
   function renderHistPreview() {
@@ -704,18 +739,18 @@
     if (!hist) {
       histPreviewKey = null;
       histPreviewToken++; // batalkan pratinjau yang masih dalam perjalanan
-      histPrevTitleEl.textContent = "Riwayat clipboard";
+      histPrevTitleEl.textContent = t("historyBranch");
       histPrevMetaEl.textContent = "";
       histPrevBodyEl.innerHTML = "";
       var note = document.createElement("div");
       note.className = "preview-note";
       note.textContent = histEntries.length
-        ? "Pilih entri riwayat untuk melihat isinya."
-        : "Belum ada entri untuk ditampilkan.";
+        ? t("pickHistoryEntry")
+        : t("noHistoryEntry");
       histPrevBodyEl.appendChild(note);
       return;
     }
-    var key = "history:" + hist.id + (histRevealed ? ":r" : "");
+    var key = "history:" + hist.id;
     if (key === histPreviewKey) return;
     histPreviewKey = key;
     var token = ++histPreviewToken;
@@ -727,7 +762,7 @@
     if (hist.kind === "image" && hist.width && hist.height) {
       parts.push(hist.width + "x" + hist.height);
     }
-    if (hist.pinned) parts.push("disematkan");
+    if (hist.pinned) parts.push(t("pinnedTag"));
     histPrevMetaEl.textContent = parts.join(" · ");
 
     if (histPreviewCache[key]) {
@@ -737,10 +772,10 @@
     histPrevBodyEl.innerHTML = "";
     var loading = document.createElement("div");
     loading.className = "preview-note";
-    loading.textContent = "Memuat pratinjau...";
+    loading.textContent = t("loadingPreview");
     histPrevBodyEl.appendChild(loading);
 
-    invoke("get_history_preview", { id: hist.id, reveal: histRevealed })
+    invoke("get_history_preview", { id: hist.id })
       .then(function (data) {
         histPreviewCache[key] = data;
         if (token !== histPreviewToken) return;
@@ -762,32 +797,15 @@
       if (data.image_data_url) {
         var img = document.createElement("img");
         img.className = "preview-img";
-        img.alt = "Gambar dari riwayat clipboard";
+        img.alt = t("imageAlt");
         img.src = data.image_data_url;
         histPrevBodyEl.appendChild(img);
       } else {
         var noimg = document.createElement("div");
         noimg.className = "preview-note";
-        noimg.textContent = "Gambar ini tidak bisa ditampilkan.";
+        noimg.textContent = t("imageCannotShow");
         histPrevBodyEl.appendChild(noimg);
       }
-      return;
-    }
-    if (data.sensitive && (data.text === null || data.text === undefined)) {
-      var masked = document.createElement("div");
-      masked.className = "preview-masked";
-      var note = document.createElement("p");
-      note.textContent = "Isi disamarkan karena mirip sandi atau token.";
-      masked.appendChild(note);
-      var btn = document.createElement("button");
-      btn.type = "button";
-      btn.textContent = "Tampilkan";
-      btn.addEventListener("click", function () {
-        histRevealed = true;
-        renderHistPreview();
-      });
-      masked.appendChild(btn);
-      histPrevBodyEl.appendChild(masked);
       return;
     }
     var text = document.createElement("div");
@@ -796,15 +814,22 @@
     histPrevBodyEl.appendChild(text);
   }
 
-  function loadHistory() {
+  function loadHistory(preserveLoaded) {
     var seq = ++histLoadSeq;
-    invoke("list_history", { query: histSearchEl.value.trim() || null })
-      .then(function (rows) {
+    var loadedUnpinned = histEntries.filter(function (h) { return !h.pinned; }).length;
+    var limit = preserveLoaded ? Math.max(20, loadedUnpinned) : 20;
+    invoke("list_history", {
+      query: histSearchEl.value.trim() || null,
+      limit: limit,
+      offset: 0,
+    })
+      .then(function (page) {
         if (seq !== histLoadSeq) return;
-        histEntries = rows || [];
+        histEntries = (page && page.entries) || [];
+        histHasMore = !!(page && page.has_more);
+        histNextOffset = (page && page.next_offset) || 0;
         if (!selectedHist()) {
           selectedHistId = histEntries.length ? histEntries[0].id : null;
-          histRevealed = false;
           histPreviewKey = null;
         }
         confirmClear = false;
@@ -820,6 +845,24 @@
       });
   }
 
+  function loadMoreHistory() {
+    if (!histHasMore || histLoadingMore) return;
+    histLoadingMore = true;
+    var seq = histLoadSeq;
+    invoke("list_history", {
+      query: histSearchEl.value.trim() || null,
+      limit: 20,
+      offset: histNextOffset,
+    }).then(function (page) {
+      if (seq !== histLoadSeq) return;
+      histEntries = histEntries.concat((page && page.entries) || []);
+      histHasMore = !!(page && page.has_more);
+      histNextOffset = (page && page.next_offset) || histNextOffset;
+      renderHistList();
+      updateHistButtons();
+    }).catch(histFail).then(function () { histLoadingMore = false; });
+  }
+
   histSearchEl.addEventListener("input", function () {
     confirmClear = false;
     updateHistButtons();
@@ -832,8 +875,8 @@
     if (!hist) return;
     invoke("toggle_history_pin", { id: hist.id, pinned: !hist.pinned })
       .then(function () {
-        setStatusEl(histStatusEl, hist.pinned ? "Sematan dilepas." : "Entri disematkan.");
-        loadHistory();
+        setStatusEl(histStatusEl, hist.pinned ? t("unpinnedStatus") : t("pinnedStatus"));
+        loadHistory(true);
       })
       .catch(histFail);
   });
@@ -843,7 +886,7 @@
     if (!hist) return;
     invoke("copy_history", { id: hist.id })
       .then(function () {
-        setStatusEl(histStatusEl, "Entri riwayat disalin ke clipboard.");
+        setStatusEl(histStatusEl, t("historyCopied"));
       })
       .catch(histFail);
   });
@@ -853,14 +896,14 @@
     if (!hist) return;
     if (!confirmDeleteHist) {
       confirmDeleteHist = true;
-      histDeleteBtn.textContent = "Yakin hapus?";
+      histDeleteBtn.textContent = t("confirmDelete");
       return;
     }
     invoke("delete_history", { id: hist.id })
       .then(function () {
         selectedHistId = null;
-        setStatusEl(histStatusEl, "Entri riwayat dihapus.");
-        loadHistory();
+        setStatusEl(histStatusEl, t("historyDeleted"));
+        loadHistory(true);
       })
       .catch(histFail);
   });
@@ -868,14 +911,14 @@
   histClearBtn.addEventListener("click", function () {
     if (!confirmClear) {
       confirmClear = true;
-      histClearBtn.textContent = "Yakin bersihkan? Yang disematkan tetap.";
+      histClearBtn.textContent = t("confirmClear");
       return;
     }
     invoke("clear_history")
       .then(function () {
         selectedHistId = null;
-        setStatusEl(histStatusEl, "Riwayat dibersihkan. Yang disematkan tetap tersimpan.");
-        loadHistory();
+        setStatusEl(histStatusEl, t("historyCleared"));
+        loadHistory(true);
       })
       .catch(histFail);
   });
@@ -921,7 +964,7 @@
     input.addEventListener("focus", function () {
       capturing = which;
       input.classList.add("capturing");
-      input.value = "Tekan kombinasi...";
+      input.value = t("pressCombination");
       setStatusEl(hkStatusEl, "");
     });
     input.addEventListener("blur", function () {
@@ -929,7 +972,7 @@
       input.classList.remove("capturing");
       // Kembalikan tampilan ke nilai aktif bila masih teks penangkap.
       // Label hasil dari Rust tidak ditimpa.
-      if (/^(Tekan kombinasi|Menyimpan)/.test(input.value) || /\.\.\.$/.test(input.value)) {
+      if (input.value === t("pressCombination") || input.value === t("saving") || /\.\.\.$/.test(input.value)) {
         input.value = window.BZ.formatHotkey(hotkeyValue(which));
       }
     });
@@ -940,7 +983,7 @@
         var mods = modifierParts(ev);
         input.value = mods.length
           ? window.BZ.formatHotkey(mods.join("+")) + "+..."
-          : "Tekan kombinasi...";
+          : t("pressCombination");
         return;
       }
       var mods2 = modifierParts(ev);
@@ -952,24 +995,24 @@
           return;
         }
         setStatusEl(hkStatusEl,
-          "Wajib ada tombol pengubah: Ctrl, Alt, Shift, atau Win.", true);
+          t("modifierRequired"), true);
         return;
       }
       ev.preventDefault();
       var key = normalizeKey(ev);
       if (!key) {
         setStatusEl(hkStatusEl,
-          "Tombol itu tidak didukung. Coba huruf, angka, atau tombol fungsi.", true);
+          t("keyUnsupported"), true);
         return;
       }
       var value = mods2.concat([key]).join("+");
       if (value === hotkeyValue(which)) {
         input.value = window.BZ.formatHotkey(value);
-        setStatusEl(hkStatusEl, "Hotkey tidak berubah.");
+        setStatusEl(hkStatusEl, t("hotkeyUnchanged"));
         input.blur();
         return;
       }
-      input.value = "Menyimpan...";
+      input.value = t("saving");
       invoke("set_hotkey", { which: which, value: value })
         .then(function (label) {
           if (settings) {
@@ -978,9 +1021,10 @@
           }
           input.value = label;
           updateSidebarHints();
-          setStatusEl(hkStatusEl,
-            "Hotkey " + (which === "panel" ? "panel cepat" : "tempel item terakhir") +
-            " sekarang " + label + ".");
+          setStatusEl(hkStatusEl, t("hotkeyNow", {
+            which: t(which === "panel" ? "hotkeyPanelName" : "hotkeyLastName"),
+            label: label,
+          }));
           input.blur();
         })
         .catch(function (e) {
@@ -997,7 +1041,7 @@
     invoke("reset_hotkeys")
       .then(function (s) {
         applySettings(s);
-        setStatusEl(hkStatusEl, "Hotkey dikembalikan ke Ctrl+U dan Ctrl+O.");
+        setStatusEl(hkStatusEl, t("hotkeysReset"));
       })
       .catch(hkFail);
   });
@@ -1032,7 +1076,7 @@
 
   window.addEventListener("focus", function () {
     load();
-    if (currentPage === "history") loadHistory();
+    if (currentPage === "history") loadHistory(true);
     // Sinkronkan status jeda/hotkey yang mungkin berubah dari panel.
     invoke("get_settings").then(applySettings).catch(function () {});
   });

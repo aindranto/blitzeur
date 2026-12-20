@@ -13,6 +13,8 @@
 //! 800 px sehingga masih wajar untuk ditampilkan di panel.
 
 use tauri::AppHandle;
+
+use crate::i18n::tr;
 #[cfg(windows)]
 use tauri::Manager;
 
@@ -51,22 +53,22 @@ fn read_i32(bytes: &[u8], offset: usize) -> Option<i32> {
 /// BI_BITFIELDS yang didukung untuk pratinjau; format lain tetap
 /// bisa ditempel kembali apa adanya dari riwayat.
 fn parse_dib(dib: &[u8]) -> Result<DibInfo, String> {
-    let header_size = read_u32(dib, 0).ok_or("Data gambar tidak lengkap.")? as usize;
+    let header_size = read_u32(dib, 0).ok_or(tr("Data gambar tidak lengkap.", "The image data is incomplete."))? as usize;
     let (width, height, bit_count, top_down, pixel_offset) = if header_size == 12 {
         // BITMAPCOREHEADER: lebar/tinggi u16, selalu bottom-up.
-        let width = read_u16(dib, 4).ok_or("Data gambar tidak lengkap.")? as i64;
-        let height = read_u16(dib, 6).ok_or("Data gambar tidak lengkap.")? as i64;
-        let bit_count = read_u16(dib, 10).ok_or("Data gambar tidak lengkap.")?;
+        let width = read_u16(dib, 4).ok_or(tr("Data gambar tidak lengkap.", "The image data is incomplete."))? as i64;
+        let height = read_u16(dib, 6).ok_or(tr("Data gambar tidak lengkap.", "The image data is incomplete."))? as i64;
+        let bit_count = read_u16(dib, 10).ok_or(tr("Data gambar tidak lengkap.", "The image data is incomplete."))?;
         (width, height, bit_count, false, header_size)
     } else if header_size >= 40 {
-        let width = read_i32(dib, 4).ok_or("Data gambar tidak lengkap.")? as i64;
-        let raw_height = read_i32(dib, 8).ok_or("Data gambar tidak lengkap.")? as i64;
-        let bit_count = read_u16(dib, 14).ok_or("Data gambar tidak lengkap.")?;
-        let compression = read_u32(dib, 16).ok_or("Data gambar tidak lengkap.")?;
+        let width = read_i32(dib, 4).ok_or(tr("Data gambar tidak lengkap.", "The image data is incomplete."))? as i64;
+        let raw_height = read_i32(dib, 8).ok_or(tr("Data gambar tidak lengkap.", "The image data is incomplete."))? as i64;
+        let bit_count = read_u16(dib, 14).ok_or(tr("Data gambar tidak lengkap.", "The image data is incomplete."))?;
+        let compression = read_u32(dib, 16).ok_or(tr("Data gambar tidak lengkap.", "The image data is incomplete."))?;
         // BI_RGB = 0, BI_BITFIELDS = 3. Selain itu (RLE dan kawan
         // kawan) tidak diuraikan untuk pratinjau.
         if compression != 0 && compression != 3 {
-            return Err("Format gambar ini tidak bisa dipratinjau.".to_string());
+            return Err(tr("Format gambar ini tidak bisa dipratinjau.", "This image format cannot be previewed.").to_string());
         }
         let colors_used = read_u32(dib, 32).unwrap_or(0) as usize;
         let mut offset = header_size + colors_used * 4;
@@ -83,14 +85,14 @@ fn parse_dib(dib: &[u8]) -> Result<DibInfo, String> {
             offset,
         )
     } else {
-        return Err("Format gambar ini tidak bisa dipratinjau.".to_string());
+        return Err(tr("Format gambar ini tidak bisa dipratinjau.", "This image format cannot be previewed.").to_string());
     };
 
     if width <= 0 || height <= 0 || width > 20_000 || height > 20_000 {
-        return Err("Ukuran gambar tidak wajar.".to_string());
+        return Err(tr("Ukuran gambar tidak wajar.", "The image size is unreasonable.").to_string());
     }
     if bit_count != 24 && bit_count != 32 {
-        return Err("Format gambar ini tidak bisa dipratinjau.".to_string());
+        return Err(tr("Format gambar ini tidak bisa dipratinjau.", "This image format cannot be previewed.").to_string());
     }
     let width = width as u32;
     let height = height as u32;
@@ -98,9 +100,9 @@ fn parse_dib(dib: &[u8]) -> Result<DibInfo, String> {
     let row_stride = ((width as usize * bit_count as usize + 31) / 32) * 4;
     let needed = pixel_offset
         .checked_add(row_stride.saturating_mul(height as usize))
-        .ok_or("Ukuran gambar tidak wajar.")?;
+        .ok_or(tr("Ukuran gambar tidak wajar.", "The image size is unreasonable."))?;
     if dib.len() < needed {
-        return Err("Data gambar tidak lengkap.".to_string());
+        return Err(tr("Data gambar tidak lengkap.", "The image data is incomplete.").to_string());
     }
     Ok(DibInfo {
         width,
@@ -334,6 +336,8 @@ mod watcher {
     use std::sync::OnceLock;
 
     use tauri::AppHandle;
+
+use crate::i18n::tr;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows::Win32::Graphics::Gdi::HBRUSH;

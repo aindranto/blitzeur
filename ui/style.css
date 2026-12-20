@@ -89,15 +89,6 @@ label { display: block; color: var(--muted); font-size: 12px; margin: 12px 0 5px
   border-radius: var(--r-sm);
   background: #0f1219;
 }
-.preview-masked {
-  border: 1px dashed var(--line);
-  border-radius: var(--r-sm);
-  padding: 14px;
-  color: var(--muted);
-  font-size: 12.5px;
-  line-height: 1.6;
-}
-.preview-masked p { margin: 0 0 10px; }
 
 /* ---------- Quick Panel ---------- */
 
@@ -707,3 +698,12 @@ body.dragging-divider { cursor: ew-resize; user-select: none; }
 .item-row.tree-child .p, .item-row.tree-child .m { padding-left: 26px; }
 .list-empty.small { padding: 4px 14px 10px; font-size: 12px; }
 .list-empty.tree-note { margin-left: 24px; }
+
+/* Tombol muat riwayat berikutnya, panel dan jendela utama. */
+.panel-loadmore .nm { color: var(--accent); text-align: center; width: 100%; }
+.hist-loadmore {
+  color: var(--accent);
+  text-align: center;
+  font-size: 13px;
+  padding: 10px 11px;
+}
