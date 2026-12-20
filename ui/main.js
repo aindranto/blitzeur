@@ -13,6 +13,9 @@
   var bodyEl = document.getElementById("f-body");
   var pinnedEl = document.getElementById("f-pinned");
   var deleteBtn = document.getElementById("delete");
+  var macroMenuEl = document.getElementById("macro-menu");
+  var macroPreviewEl = document.getElementById("macro-preview");
+  var macroWarningEl = document.getElementById("macro-warning");
   var deleteFolderBtn = document.getElementById("delete-folder");
   var folderSectionEl = document.getElementById("folder-section");
   var subHintEl = document.getElementById("sub-hint");
@@ -200,6 +203,8 @@
     pinnedEl.checked = !!item.pinned;
     folderEl.value = item.folder_id ? String(item.folder_id) : "";
     setStatus("");
+    macroMenuEl.hidden = true;
+    updateMacroPreview();
     renderItems();
   }
 
@@ -213,11 +218,94 @@
     pinnedEl.checked = false;
     folderEl.value = activeFolder && activeFolder !== 0 ? String(activeFolder) : "";
     setStatus("");
+    macroMenuEl.hidden = true;
+    updateMacroPreview();
     renderItems();
     nameEl.focus();
   }
 
   document.getElementById("new-item").addEventListener("click", newItem);
+
+  // ---------- makro di editor ----------
+
+  var MACRO_CHOICES = [
+    ["Tanggal hari ini", "%ExTime(#d #B #Y)%"],
+    ["Tanggal dan jam sekarang", "%ExTime(#c)%"],
+    ["Jam sekarang", "%ExTime(#H:#M)%"],
+    ["Hari dan tanggal lengkap", "%ExTime(#A, #d #B #Y)%"],
+    ["Tanggal besok", "%ExTime(+1d;#d #B #Y)%"],
+    ["Format tanggal bebas", "%ExTime(#Y-#m-#d)%"],
+    ["Pilihan daftar saat menempel", "%List(\npilihan satu\npilihan dua\n)%"],
+    ["Satu baris acak dari daftar", "%RandomFromList(\nsatu\ndua\ntiga\n)%"],
+    ["Angka acak 1 sampai 100", "%RandomNumber(1,100)%"],
+    ["Isi clipboard sekarang", "%Clip()%"],
+    ["Riwayat clipboard terbaru", "%Clip(1)%"],
+    ["Ketik per karakter (Print)", "%Print(teks yang diketik)%"],
+    ["Tekan Tab", "%Control(TAB)%"],
+    ["Tekan Enter", "%Control(ENTER)%"],
+    ["Jeda setengah detik", "%Control(@500)%"],
+    ["Buka alamat web atau file", "%Open(https://example.com)%"],
+    ["Komentar, tidak ditempel", "%Remark(catatan)%"],
+  ];
+
+  function insertAtCursor(text) {
+    var start = bodyEl.selectionStart || 0;
+    var end = bodyEl.selectionEnd || 0;
+    bodyEl.value = bodyEl.value.slice(0, start) + text + bodyEl.value.slice(end);
+    var pos = start + text.length;
+    bodyEl.focus();
+    bodyEl.setSelectionRange(pos, pos);
+    updateMacroPreview();
+  }
+
+  MACRO_CHOICES.forEach(function (choice) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "macro-menu-row";
+    var label = document.createElement("span");
+    label.textContent = choice[0];
+    btn.appendChild(label);
+    var syntax = document.createElement("code");
+    syntax.textContent = choice[1].replace(/\n/g, " ");
+    btn.appendChild(syntax);
+    btn.addEventListener("click", function () {
+      macroMenuEl.hidden = true;
+      insertAtCursor(choice[1]);
+    });
+    macroMenuEl.appendChild(btn);
+  });
+
+  document.getElementById("insert-macro").addEventListener("click", function () {
+    macroMenuEl.hidden = !macroMenuEl.hidden;
+  });
+
+  var macroPreviewTimer = null;
+  var macroPreviewToken = 0;
+  function updateMacroPreview() {
+    clearTimeout(macroPreviewTimer);
+    var token = ++macroPreviewToken;
+    macroPreviewTimer = setTimeout(function () {
+      invoke("preview_macro", { body: bodyEl.value })
+        .then(function (data) {
+          if (token !== macroPreviewToken) return;
+          macroPreviewEl.textContent = data.text || "(kosong)";
+          if (data.unknown && data.unknown.length) {
+            macroWarningEl.hidden = false;
+            macroWarningEl.textContent = "Makro tidak dikenal, akan ditempel apa adanya: " +
+              data.unknown.join(", ");
+          } else {
+            macroWarningEl.hidden = true;
+            macroWarningEl.textContent = "";
+          }
+        })
+        .catch(function () {
+          if (token !== macroPreviewToken) return;
+          macroPreviewEl.textContent = bodyEl.value;
+        });
+    }, 150);
+  }
+
+  bodyEl.addEventListener("input", updateMacroPreview);
 
   document.getElementById("save").addEventListener("click", function () {
     invoke("save_item", {
@@ -239,9 +327,14 @@
       setStatus("Simpan dulu, baru isi bisa disalin.", true);
       return;
     }
-    invoke("copy_item", { id: editingId })
-      .then(function () {
-        setStatus("Isi templat disalin ke clipboard.");
+    invoke("copy_item", { id: editingId, choices: [] })
+      .then(function (step) {
+        if (step && step.kind === "list") {
+          invoke("cancel_macro").catch(function () {});
+          setStatus("Templat ini berisi pilihan daftar. Salin lewat panel cepat supaya pilihannya bisa ditentukan.", true);
+          return null;
+        }
+        setStatus("Hasil olahan templat disalin ke clipboard. Aksi makro tidak dijalankan.");
         return load();
       })
       .catch(fail);
@@ -873,4 +966,5 @@
   });
   load();
   refreshSettings();
+  updateMacroPreview();
 })();

@@ -878,6 +878,21 @@ pub fn get_history(db: &Db, id: i64) -> Result<Option<HistoryRow>, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Isi teks riwayat, terbaru dulu, untuk makro %Clip(x)%:
+/// indeks 0 adalah yang terbaru (%Clip(1)%).
+pub fn history_text_bodies(db: &Db, limit: i64) -> Vec<String> {
+    let Ok(mut stmt) = db.conn.prepare(
+        "SELECT body FROM history WHERE kind = 'text' AND body IS NOT NULL
+         ORDER BY created_at DESC, id DESC LIMIT ?1",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map(params![limit], |r| r.get::<_, String>(0)) else {
+        return Vec::new();
+    };
+    rows.filter_map(|r| r.ok()).collect()
+}
+
 pub fn toggle_history_pin(db: &Db, id: i64, pinned: bool) -> Result<(), String> {
     db.conn
         .execute(

@@ -1,6 +1,6 @@
 [package]
 name = "blitzeur"
-version = "0.2.0"
+version = "0.3.0"
 description = "Blitzeur - templat teks cepat untuk Windows"
 authors = ["Agung Indra Oktoverianto"]
 edition = "2021"
@@ -32,7 +32,13 @@ windows = { version = "0.62", features = [
     # jendela message-only pencatat clipboard.
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
+    # Win32_System_SystemInformation: GetLocalTime untuk %ExTime%.
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    # Win32_System_Time: GetTimeZoneInformation untuk #z/#Z.
+    "Win32_System_Time",
     "Win32_UI_Input_KeyboardAndMouse",
+    # Win32_UI_Shell: ShellExecuteW untuk %Open%.
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }

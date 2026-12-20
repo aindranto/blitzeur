@@ -9,6 +9,7 @@
 
 mod clipboard;
 mod db;
+mod macros;
 mod paste;
 
 use std::sync::Mutex;
@@ -36,6 +37,18 @@ pub(crate) struct AppState {
     hotkeys: Mutex<(Shortcut, Shortcut)>,
     /// Item menu tray panel, untuk memperbarui label hotkey.
     tray_panel_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    /// Alur makro yang sedang menunggu pilihan List atau konfirmasi
+    /// Open di panel. Konteksnya dibekukan di sini.
+    pending_macro: Mutex<Option<PendingMacro>>,
+    /// Item yang harus dibuka panel sebagai alur makro, diisi
+    /// hotkey item terakhir bila templatnya berisi List/Open.
+    pending_macro_item: Mutex<Option<i64>>,
+}
+
+/// Konteks beku satu alur makro di panel.
+struct PendingMacro {
+    item_id: i64,
+    ctx: macros::MacroContext,
 }
 
 pub(crate) fn lock_db<'a>(state: &'a AppState) -> std::sync::MutexGuard<'a, db::Db> {
@@ -547,32 +560,196 @@ fn start_resize(app: AppHandle, direction: String, dx: f64, dy: f64) {
     let _ = panel.set_position(LogicalPosition::new(x, y));
 }
 
-/// Salin templat ke clipboard saja, tanpa menempel.
-#[tauri::command]
-fn copy_item(app: AppHandle, state: tauri::State<'_, AppState>, id: i64) -> Result<(), String> {
-    let body = {
-        let db = lock_db(&state);
-        let item = db::get_item(&db, id)?.ok_or_else(|| "Templat tidak ditemukan.".to_string())?;
-        item.body
-    };
-    paste::write_clipboard_text(&body)?;
-    {
-        let db = lock_db(&state);
-        let _ = db::mark_used(&db, id);
-    }
-    if let Some(panel) = app.get_webview_window("panel") {
-        let _ = panel.hide();
-    }
-    Ok(())
+/// Langkah alur makro untuk panel: pilih List, konfirmasi Open,
+/// atau selesai.
+#[derive(Debug, Serialize)]
+pub struct MacroStep {
+    /// "list" | "open" | "done"
+    pub kind: String,
+    pub options: Vec<String>,
+    pub targets: Vec<String>,
 }
 
-/// Tempel templat ke jendela tujuan yang dicatat saat panel dibuka.
-/// Jalan di thread terpisah supaya UI dan hotkey tidak ikut menunggu.
+impl MacroStep {
+    fn done() -> Self {
+        MacroStep {
+            kind: "done".to_string(),
+            options: Vec::new(),
+            targets: Vec::new(),
+        }
+    }
+}
+
+/// Bekukan konteks makro: waktu sekarang, clipboard teks pengguna
+/// sebelum apa pun ditulis, riwayat teks, dan benih acak.
+fn fresh_macro_context(state: &AppState) -> macros::MacroContext {
+    let (now, tz_offset_minutes) = paste::local_now();
+    let clip_history = {
+        let db = lock_db(state);
+        db::history_text_bodies(&db, 20)
+    };
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9E37_79B9_7F4A_7C15)
+        ^ (std::process::id() as u64).rotate_left(32);
+    macros::MacroContext {
+        now,
+        tz_offset_minutes,
+        clip_current: paste::read_clipboard_text().unwrap_or_default(),
+        clip_history,
+        seed,
+    }
+}
+
+/// Ambil konteks alur makro untuk item ini. Alur baru (belum ada
+/// pilihan) selalu membekukan konteks baru; alur lanjutan memakai
+/// konteks yang sama supaya tanggal, clipboard, dan hasil acak
+/// tidak berubah di tengah memilih.
+fn macro_context_for(state: &AppState, item_id: i64, choices: &[usize]) -> macros::MacroContext {
+    let mut pending = state.pending_macro.lock().unwrap_or_else(|e| e.into_inner());
+    let reuse = !choices.is_empty()
+        && pending
+            .as_ref()
+            .is_some_and(|pending| pending.item_id == item_id);
+    if !reuse {
+        *pending = Some(PendingMacro {
+            item_id,
+            ctx: fresh_macro_context(state),
+        });
+    }
+    pending.as_ref().expect("pending baru dibuat").ctx.clone()
+}
+
+fn clear_pending_macro(state: &AppState) {
+    *state.pending_macro.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Pratinjau hasil olahan makro untuk panel dan editor. Tidak
+/// menjalankan aksi apa pun.
 #[tauri::command]
-fn paste_item(app: AppHandle, state: tauri::State<'_, AppState>, id: i64) -> Result<(), String> {
+fn preview_macro(state: tauri::State<'_, AppState>, body: String) -> macros::MacroPreview {
+    let ctx = fresh_macro_context(&state);
+    macros::preview(&body, &ctx)
+}
+
+/// Panel mengambil item yang diminta hotkey item terakhir untuk
+/// dibuka sebagai alur makro (berisi List/Open). Sekali ambil.
+#[tauri::command]
+fn take_pending_macro_item(state: tauri::State<'_, AppState>) -> Option<i64> {
+    state
+        .pending_macro_item
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+}
+
+/// Batalkan alur makro yang menunggu pilihan/konfirmasi.
+#[tauri::command]
+fn cancel_macro(state: tauri::State<'_, AppState>) {
+    clear_pending_macro(&state);
+}
+
+/// Salin hasil olahan templat ke clipboard saja, tanpa menempel dan
+/// tanpa menjalankan aksi: segmen teks dan Print disalin sebagai
+/// teks, Control dan Open dilewati. List tetap ditanyakan dulu
+/// lewat panel (kind "list").
+#[tauri::command]
+fn copy_item(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    choices: Option<Vec<usize>>,
+) -> Result<MacroStep, String> {
+    let choices = choices.unwrap_or_default();
+    let body = {
+        let db = lock_db(&state);
+        db::get_item(&db, id)?
+            .ok_or_else(|| "Templat tidak ditemukan.".to_string())?
+            .body
+    };
+    let ctx = macro_context_for(&state, id, &choices);
+    match macros::expand(&body, &ctx, &choices) {
+        Err(macros::ExpandError::NeedChoice(options)) => Ok(MacroStep {
+            kind: "list".to_string(),
+            options,
+            targets: Vec::new(),
+        }),
+        Ok(expansion) => {
+            clear_pending_macro(&state);
+            let mut text = String::new();
+            for segment in &expansion.segments {
+                match segment {
+                    macros::Segment::Text(t) | macros::Segment::Print(t) => {
+                        text.push_str(t);
+                    }
+                    macros::Segment::Control(_) | macros::Segment::Open(_) => {}
+                }
+            }
+            paste::write_clipboard_text(&text)?;
+            {
+                let db = lock_db(&state);
+                let _ = db::mark_used(&db, id);
+            }
+            if let Some(panel) = app.get_webview_window("panel") {
+                let _ = panel.hide();
+            }
+            Ok(MacroStep::done())
+        }
+    }
+}
+
+/// Tempel templat ke jendela tujuan yang dicatat saat panel dibuka,
+/// mengolah makronya. Bila ada List yang belum dipilih, hasilnya
+/// kind "list" berisi pilihan terolah dan panel tetap terbuka.
+/// Bila ada Open dan belum dikonfirmasi, hasilnya kind "open"
+/// berisi target persisnya dan belum ada apa pun yang dijalankan.
+/// Selain itu urutan segmen dijalankan di thread terpisah.
+#[tauri::command]
+fn paste_item(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    choices: Option<Vec<usize>>,
+    open_confirmed: Option<bool>,
+) -> Result<MacroStep, String> {
+    let choices = choices.unwrap_or_default();
+    let body = {
+        let db = lock_db(&state);
+        db::get_item(&db, id)?
+            .ok_or_else(|| "Templat tidak ditemukan.".to_string())?
+            .body
+    };
+    let ctx = macro_context_for(&state, id, &choices);
+    let expansion = match macros::expand(&body, &ctx, &choices) {
+        Err(macros::ExpandError::NeedChoice(options)) => {
+            return Ok(MacroStep {
+                kind: "list".to_string(),
+                options,
+                targets: Vec::new(),
+            });
+        }
+        Ok(expansion) => expansion,
+    };
+    let targets: Vec<String> = expansion
+        .segments
+        .iter()
+        .filter_map(|segment| match segment {
+            macros::Segment::Open(target) => Some(target.clone()),
+            _ => None,
+        })
+        .collect();
+    if !targets.is_empty() && !open_confirmed.unwrap_or(false) {
+        return Ok(MacroStep {
+            kind: "open".to_string(),
+            options: Vec::new(),
+            targets,
+        });
+    }
+    clear_pending_macro(&state);
     let target = *state.target.lock().unwrap_or_else(|e| e.into_inner());
-    start_paste(app, id, target);
-    Ok(())
+    start_paste_segments(app, id, target, expansion.segments);
+    Ok(MacroStep::done())
 }
 
 // ---------- perintah IPC: pengaturan ----------
@@ -846,38 +1023,25 @@ fn clear_history(state: tauri::State<'_, AppState>) {
 
 // ---------- tempel ----------
 
-fn start_paste(app: AppHandle, item_id: i64, target: Option<isize>) {
+/// Jalankan segmen makro hasil olahan di thread terpisah.
+fn start_paste_segments(
+    app: AppHandle,
+    item_id: i64,
+    target: Option<isize>,
+    segments: Vec<macros::Segment>,
+) {
     if let Some(panel) = app.get_webview_window("panel") {
         let _ = panel.hide();
     }
-    std::thread::spawn(move || {
-        let body = {
+    std::thread::spawn(move || match paste::execute_segments(target, &segments) {
+        Ok(()) => {
             let state = app.state::<AppState>();
             let db = lock_db(&state);
-            match db::get_item(&db, item_id) {
-                Ok(Some(item)) => item.body,
-                Ok(None) => {
-                    set_pending(&app, "Templat tidak ditemukan.".to_string());
-                    show_panel_again(&app);
-                    return;
-                }
-                Err(e) => {
-                    set_pending(&app, e);
-                    show_panel_again(&app);
-                    return;
-                }
-            }
-        };
-        match paste::paste_text(target, &body) {
-            Ok(()) => {
-                let state = app.state::<AppState>();
-                let db = lock_db(&state);
-                let _ = db::mark_used(&db, item_id);
-            }
-            Err(message) => {
-                set_pending(&app, message);
-                show_panel_again(&app);
-            }
+            let _ = db::mark_used(&db, item_id);
+        }
+        Err(message) => {
+            set_pending(&app, message);
+            show_panel_again(&app);
         }
     });
 }
@@ -1105,7 +1269,38 @@ fn handle_last_hotkey(app: &AppHandle) {
             if let Some(state) = app.try_state::<AppState>() {
                 *state.target.lock().unwrap_or_else(|e| e.into_inner()) = target;
             }
-            start_paste(app.clone(), item.id, target);
+            if macros::needs_interaction(&item.body) {
+                // Berisi List/Open: panel dibuka untuk memilih atau
+                // mengonfirmasi, panel mengambil item ini saat tampil.
+                if let Some(state) = app.try_state::<AppState>() {
+                    *state
+                        .pending_macro_item
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = Some(item.id);
+                }
+                show_panel(app, false);
+            } else {
+                let ctx = {
+                    let state = app.state::<AppState>();
+                    fresh_macro_context(&state)
+                };
+                match macros::expand(&item.body, &ctx, &[]) {
+                    Ok(expansion) => {
+                        start_paste_segments(app.clone(), item.id, target, expansion.segments);
+                    }
+                    Err(_) => {
+                        // Seharusnya tidak terjadi tanpa List, tetapi
+                        // jangan diam: buka panel untuk memilih.
+                        if let Some(state) = app.try_state::<AppState>() {
+                            *state
+                                .pending_macro_item
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner()) = Some(item.id);
+                        }
+                        show_panel(app, false);
+                    }
+                }
+            }
         }
         Ok(None) => {
             let panel_label = app
@@ -1205,6 +1400,9 @@ pub fn run() {
             open_main,
             copy_item,
             paste_item,
+            preview_macro,
+            take_pending_macro_item,
+            cancel_macro,
             get_settings,
             save_window_size,
             save_panel_list_width,
@@ -1259,6 +1457,8 @@ pub fn run() {
                 panel_shown_at: Mutex::new(None),
                 hotkeys: Mutex::new((default_panel_shortcut(), default_last_shortcut())),
                 tray_panel_item: Mutex::new(None),
+                pending_macro: Mutex::new(None),
+                pending_macro_item: Mutex::new(None),
             });
 
             // Terapkan ukuran tersimpan dan daftarkan hotkey dari

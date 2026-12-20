@@ -52,6 +52,14 @@ Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.</p>
           <select id="f-folder"></select>
           <label for="f-body">Isi teks</label>
           <textarea id="f-body" placeholder="Teks yang akan ditempel..."></textarea>
+          <div class="macro-tools">
+            <button id="insert-macro" type="button">Sisipkan makro</button>
+            <span class="macro-tools-note">Makro diolah saat menempel, misalnya tanggal hari ini atau pilihan daftar.</span>
+          </div>
+          <div id="macro-menu" class="macro-menu" hidden></div>
+          <label for="macro-preview">Pratinjau hasil</label>
+          <div id="macro-preview" class="macro-preview"></div>
+          <p id="macro-warning" class="macro-warning" hidden></p>
           <label class="check">
             <input id="f-pinned" type="checkbox">
             Sematkan di atas panel

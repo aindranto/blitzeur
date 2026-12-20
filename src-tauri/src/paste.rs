@@ -97,13 +97,17 @@ mod win {
         GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
         QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
     };
+    use windows::core::PCWSTR;
+    use windows::Win32::System::SystemInformation::GetLocalTime;
+    use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
-        KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_V,
+        KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY, VK_CONTROL, VK_V,
     };
+    use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsWindow,
-        SetForegroundWindow,
+        SetForegroundWindow, SW_SHOWNORMAL,
     };
 
     use super::{
@@ -305,6 +309,46 @@ mod win {
         read_clipboard(MAX_HISTORY_TEXT_BYTES)
     }
 
+    /// Baca clipboard teks saja, untuk makro %Clip()%. Diambil
+    /// sebelum Blitzeur menulis apa pun ke clipboard.
+    pub fn read_clipboard_text() -> Option<String> {
+        open_clipboard().ok()?;
+        let text = unsafe {
+            read_clipboard_bytes(CF_UNICODETEXT, MAX_SNAPSHOT_TEXT_BYTES)
+                .and_then(|bytes| bytes_to_text(&bytes))
+        };
+        unsafe {
+            let _ = CloseClipboard();
+        }
+        text
+    }
+
+    /// Waktu lokal sekarang dan offset zona waktu (menit ke timur
+    /// UTC), untuk makro %ExTime%. Offset dari Bias zona waktu:
+    /// UTC = lokal + Bias, jadi offset = -Bias. Indonesia tidak
+    /// memakai daylight saving, jadi StandardBias/DaylightBias
+    /// tidak ikut dihitung.
+    pub fn local_now() -> (crate::macros::DateTime, Option<i32>) {
+        let st = unsafe { GetLocalTime() };
+        let now = crate::macros::DateTime {
+            year: st.wYear as i32,
+            month: st.wMonth as u32,
+            day: st.wDay as u32,
+            hour: st.wHour as u32,
+            minute: st.wMinute as u32,
+            second: st.wSecond as u32,
+        };
+        let mut tz = TIME_ZONE_INFORMATION::default();
+        let result = unsafe { GetTimeZoneInformation(&mut tz) };
+        // TIME_ZONE_ID_INVALID = 0xFFFFFFFF.
+        let offset = if result == u32::MAX {
+            None
+        } else {
+            Some(-tz.Bias)
+        };
+        (now, offset)
+    }
+
     /// Tulis byte mentah ke clipboard dengan format tertentu, lalu
     /// tandai penanda supresi supaya pencatat melewati tulisan ini.
     fn write_clipboard_bytes(format: u32, bytes: &[u8]) -> Result<(), String> {
@@ -456,6 +500,187 @@ mod win {
         Ok(())
     }
 
+    fn send_inputs(inputs: &[INPUT]) -> Result<(), String> {
+        if inputs.is_empty() {
+            return Ok(());
+        }
+        let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
+        if sent as usize == inputs.len() {
+            Ok(())
+        } else {
+            Err("Windows menolak kiriman tombol.".to_string())
+        }
+    }
+
+    fn unicode_input(unit: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0),
+                    wScan: unit,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }
+
+    /// Ketik teks per karakter Unicode (makro Print), dalam batch
+    /// kecil supaya aplikasi tujuan tidak kehilangan ketikan.
+    /// Baris baru diketik sebagai Enter, tab sebagai Tab.
+    fn type_text(text: &str) -> Result<(), String> {
+        let mut inputs: Vec<INPUT> = Vec::new();
+        let mut flush = |inputs: &mut Vec<INPUT>| -> Result<(), String> {
+            let result = send_inputs(inputs);
+            inputs.clear();
+            std::thread::sleep(Duration::from_millis(10));
+            result
+        };
+        for ch in text.chars() {
+            match ch {
+                '\n' => {
+                    inputs.push(key_input(VIRTUAL_KEY(0x0D), KEYBD_EVENT_FLAGS(0)));
+                    inputs.push(key_input(VIRTUAL_KEY(0x0D), KEYEVENTF_KEYUP));
+                }
+                '\r' => {}
+                '\t' => {
+                    inputs.push(key_input(VIRTUAL_KEY(0x09), KEYBD_EVENT_FLAGS(0)));
+                    inputs.push(key_input(VIRTUAL_KEY(0x09), KEYEVENTF_KEYUP));
+                }
+                _ => {
+                    let mut buf = [0u16; 2];
+                    for unit in ch.encode_utf16(&mut buf) {
+                        inputs.push(unicode_input(*unit, KEYEVENTF_UNICODE));
+                        inputs.push(unicode_input(
+                            *unit,
+                            KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+                        ));
+                    }
+                }
+            }
+            if inputs.len() >= 64 {
+                flush(&mut inputs)?;
+            }
+        }
+        flush(&mut inputs)
+    }
+
+    /// Tekan urutan tombol makro Control, jeda sudah dijepit parser.
+    fn send_control(actions: &[crate::macros::ControlAction]) -> Result<(), String> {
+        for action in actions {
+            match action {
+                crate::macros::ControlAction::Delay(ms) => {
+                    std::thread::sleep(Duration::from_millis(*ms));
+                }
+                crate::macros::ControlAction::Key { mods, vk } => {
+                    let mut inputs: Vec<INPUT> = Vec::new();
+                    for m in mods {
+                        inputs.push(key_input(VIRTUAL_KEY(*m), KEYBD_EVENT_FLAGS(0)));
+                    }
+                    inputs.push(key_input(VIRTUAL_KEY(*vk), KEYBD_EVENT_FLAGS(0)));
+                    inputs.push(key_input(VIRTUAL_KEY(*vk), KEYEVENTF_KEYUP));
+                    for m in mods.iter().rev() {
+                        inputs.push(key_input(VIRTUAL_KEY(*m), KEYEVENTF_KEYUP));
+                    }
+                    send_inputs(&inputs)?;
+                    std::thread::sleep(Duration::from_millis(30));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Buka file, alamat web, atau program (makro Open). Pemanggil
+    /// wajib sudah meminta konfirmasi pengguna. Hasil > 32 berarti
+    /// berhasil menurut kontrak ShellExecuteW.
+    fn open_target(target: &str) -> Result<(), String> {
+        let operation: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
+        let file: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR(operation.as_ptr()),
+                PCWSTR(file.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if result.0 as isize > 32 {
+            Ok(())
+        } else {
+            Err(format!("Tidak bisa membuka "{target}". Periksa targetnya masih ada."))
+        }
+    }
+
+    /// Jalankan urutan segmen makro ke jendela tujuan. Pemeriksaan
+    /// administrator dan fokus dilakukan sekali di awal; clipboard
+    /// lama disnapshot sekali dan dipulihkan di akhir bila tidak
+    /// ada pihak lain yang menulis di tengah. Batas total urutan
+    /// 20 detik di luar jeda Control yang sudah dijepit parser.
+    pub fn execute_segments(
+        target: Option<isize>,
+        segments: &[crate::macros::Segment],
+    ) -> Result<(), String> {
+        let started = Instant::now();
+        let target_hwnd = check_target(target)?;
+        let old = read_clipboard(MAX_SNAPSHOT_TEXT_BYTES);
+        let mut last_written_seq: Option<u32> = None;
+
+        if let Some(hwnd) = target_hwnd {
+            unsafe {
+                let _ = SetForegroundWindow(hwnd);
+            }
+            std::thread::sleep(Duration::from_millis(60));
+        }
+
+        let mut result: Result<(), String> = Ok(());
+        for segment in segments {
+            if started.elapsed() > Duration::from_millis(20_000) {
+                result = Err(
+                    "Urutan makro melebihi 20 detik dan dihentikan di tengah.".to_string(),
+                );
+                break;
+            }
+            result = match segment {
+                crate::macros::Segment::Text(text) => {
+                    if text.is_empty() {
+                        Ok(())
+                    } else {
+                        write_clipboard_text(text).and_then(|()| {
+                            last_written_seq = Some(clipboard_sequence());
+                            send_ctrl_v()
+                        })
+                    }
+                }
+                crate::macros::Segment::Print(text) => type_text(text),
+                crate::macros::Segment::Control(actions) => send_control(actions),
+                crate::macros::Segment::Open(target) => {
+                    open_target(target).map(|()| {
+                        // Beri aplikasi yang baru dibuka waktu tampil
+                        // sebelum segmen berikutnya jalan.
+                        std::thread::sleep(Duration::from_millis(300));
+                    })
+                }
+            };
+            if result.is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+
+        if let Some(written_seq) = last_written_seq {
+            if super::should_restore_clipboard(written_seq, clipboard_sequence()) {
+                if let Some(old) = old {
+                    let _ = write_clipboard_data(&old);
+                }
+            }
+        }
+        result
+    }
+
     pub fn paste_text(target: Option<isize>, text: &str) -> Result<(), String> {
         paste_data(target, &ClipboardData::Text(text.to_string()))
     }
@@ -467,8 +692,9 @@ mod win {
 
 #[cfg(windows)]
 pub use win::{
-    clipboard_owner_app, clipboard_sequence, cursor_pos, foreground_hwnd, paste_image,
-    paste_text, read_clipboard_data, window_center, write_clipboard_image, write_clipboard_text,
+    clipboard_owner_app, clipboard_sequence, cursor_pos, execute_segments, foreground_hwnd,
+    local_now, paste_image, paste_text, read_clipboard_data, read_clipboard_text, window_center,
+    write_clipboard_image, write_clipboard_text,
 };
 
 #[cfg(not(windows))]
@@ -509,6 +735,34 @@ pub fn write_clipboard_text(_text: &str) -> Result<(), String> {
 #[cfg(not(windows))]
 pub fn write_clipboard_image(_dib: &[u8]) -> Result<(), String> {
     Err("Clipboard hanya didukung di Windows pada versi ini.".to_string())
+}
+
+#[cfg(not(windows))]
+pub fn read_clipboard_text() -> Option<String> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn local_now() -> (crate::macros::DateTime, Option<i32>) {
+    (
+        crate::macros::DateTime {
+            year: 1970,
+            month: 1,
+            day: 1,
+            hour: 0,
+            minute: 0,
+            second: 0,
+        },
+        None,
+    )
+}
+
+#[cfg(not(windows))]
+pub fn execute_segments(
+    _target: Option<isize>,
+    _segments: &[crate::macros::Segment],
+) -> Result<(), String> {
+    Err("Penempelan hanya didukung di Windows pada versi ini.".to_string())
 }
 
 #[cfg(not(windows))]
