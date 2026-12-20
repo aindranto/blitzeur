@@ -624,3 +624,86 @@ body.dragging-divider { cursor: ew-resize; user-select: none; }
   font-size: 13px;
 }
 .macro-warning { color: var(--danger); font-size: 12.5px; line-height: 1.55; margin: 8px 0 0; }
+
+/* ---------- Tree folder v0.4 ---------- */
+
+.tree-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  color: var(--faint);
+}
+.tree-icon svg { display: block; }
+.tree-chevron { transition: transform 0.12s ease; }
+.tree-chevron.open { transform: rotate(90deg); }
+.tree-branch-name { font-weight: 600; }
+
+/* Panel */
+.panel-row.tree-branch { padding-top: 9px; padding-bottom: 9px; }
+.panel-row.tree-branch .tree-icon-folder,
+.panel-row.tree-branch .tree-icon-history { color: var(--accent); }
+.panel-row.tree-child {
+  position: relative;
+  margin-left: 27px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+}
+.panel-row.tree-child::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 8px;
+  border-top: 1px solid var(--line);
+}
+.panel-empty.tree-note { margin-left: 27px; padding-left: 12px; }
+.preview-tree-line {
+  padding: 3px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.panel-preview .preview-note { margin-top: 12px; }
+
+/* Jendela utama */
+.tree-branch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  padding: 8px 11px;
+  font-size: 13.5px;
+}
+.tree-branch-row:hover { border-color: var(--line); }
+.tree-branch-row .tree-icon-folder { color: var(--accent); }
+.tree-branch-row .tree-branch-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tree-branch-row .cnt { color: var(--faint); font-size: 11px; }
+.item-row.tree-child {
+  position: relative;
+  width: calc(100% - 24px);
+  margin-left: 24px;
+  border-left: 1px solid var(--line);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+}
+.item-row.tree-child::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 18px;
+  width: 8px;
+  border-top: 1px solid var(--line);
+}
+.item-row.tree-child .t { padding-left: 6px; }
+.item-row.tree-child .p, .item-row.tree-child .m { padding-left: 26px; }
+.list-empty.small { padding: 4px 14px 10px; font-size: 12px; }
+.list-empty.tree-note { margin-left: 24px; }

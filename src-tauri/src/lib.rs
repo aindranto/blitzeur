@@ -76,6 +76,10 @@ pub struct Settings {
     pub hotkey_last: String,
     pub history_enabled: bool,
     pub history_paused: bool,
+    /// Key cabang tree yang tertutup ("folder:3", "none",
+    /// "pinned", "history"). Berbagi antara panel dan jendela
+    /// utama supaya keadaan buka-tutupnya sama di dua tempat.
+    pub tree_closed: Vec<String>,
 }
 
 impl Default for Settings {
@@ -90,6 +94,7 @@ impl Default for Settings {
             hotkey_last: "ctrl+o".to_string(),
             history_enabled: true,
             history_paused: false,
+            tree_closed: Vec::new(),
         }
     }
 }
@@ -156,7 +161,37 @@ fn load_settings(database: &db::Db) -> Settings {
         hotkey_last: get_hotkey("hotkey_last", &defaults.hotkey_last),
         history_enabled: db::get_setting(database, "history_enabled").as_deref() != Some("0"),
         history_paused: db::get_setting(database, "history_paused").as_deref() == Some("1"),
+        tree_closed: parse_tree_closed(
+            db::get_setting(database, "tree_closed").as_deref().unwrap_or(""),
+        ),
     }
+}
+
+/// Key cabang tree yang sah. Bentuk lain dibuang saat dibaca dan
+/// saat disimpan, supaya setting rusak tidak merusak daftar.
+fn valid_tree_key(key: &str) -> bool {
+    if matches!(key, "pinned" | "none" | "history") {
+        return true;
+    }
+    match key.strip_prefix("folder:") {
+        Some(id) => !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()),
+        None => false,
+    }
+}
+
+/// Setting tree_closed disimpan sebagai key dipisah koma.
+fn parse_tree_closed(raw: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for key in raw.split(',') {
+        let key = key.trim();
+        if valid_tree_key(key) && !out.iter().any(|k| k == key) {
+            out.push(key.to_string());
+        }
+        if out.len() >= 200 {
+            break;
+        }
+    }
+    out
 }
 
 // ---------- hotkey: parse, label, bentuk kanonis ----------
@@ -514,11 +549,75 @@ fn open_main(app: AppHandle) {
     show_main(&app);
 }
 
+/// Hitung ukuran dan posisi target seretan panel dari acuan awal.
+///
+/// UI mencatat ukuran panel saat pegangan pertama ditekan
+/// (base_width/base_height) dan mengirim jarak total mouse dari
+/// titik awal itu (dx/dy), bukan selisih bertahap. Target selalu
+/// dihitung dari acuan, jadi perintah yang terlambat, dobel, atau
+/// tidak berurutan tidak menumpuk jadi lonjakan. Tepi berlawanan
+/// diam: menarik west menjaga sisi kanan (cur_x + cur_w) tetap,
+/// menarik north menjaga sisi bawah (cur_y + cur_h) tetap.
+/// Minimum panel 420x360, maksimum wajar 4000.
+fn resize_target(
+    direction: &str,
+    base_width: f64,
+    base_height: f64,
+    dx: f64,
+    dy: f64,
+    cur_x: f64,
+    cur_y: f64,
+    cur_width: f64,
+    cur_height: f64,
+) -> (f64, f64, f64, f64) {
+    let finite = |value: f64, fallback: f64| {
+        if value.is_finite() { value } else { fallback }
+    };
+    let base_width = finite(base_width, cur_width).clamp(420.0, 4000.0);
+    let base_height = finite(base_height, cur_height).clamp(360.0, 4000.0);
+    let dx = finite(dx, 0.0);
+    let dy = finite(dy, 0.0);
+
+    let mut width = base_width;
+    let mut height = base_height;
+    if direction.contains("east") {
+        width = base_width + dx;
+    }
+    if direction.contains("west") {
+        width = base_width - dx;
+    }
+    if direction.contains("south") {
+        height = base_height + dy;
+    }
+    if direction.contains("north") {
+        height = base_height - dy;
+    }
+    width = width.clamp(420.0, 4000.0);
+    height = height.clamp(360.0, 4000.0);
+
+    let mut x = cur_x;
+    let mut y = cur_y;
+    if direction.contains("west") {
+        x = cur_x + cur_width - width;
+    }
+    if direction.contains("north") {
+        y = cur_y + cur_height - height;
+    }
+    (x, y, width, height)
+}
+
 /// Seret tepi/sudut panel untuk mengubah ukurannya. UI mengirim
-/// gerakan mouse bertahap (dx, dy dalam piksel logis) dari pegangan
-/// seret panel tanpa bingkai; ukuran minimum 420x360 dijaga di sini.
+/// jarak total mouse dari titik tekan awal plus ukuran panel saat
+/// itu; Rust menghitung target dari acuan tersebut.
 #[tauri::command]
-fn start_resize(app: AppHandle, direction: String, dx: f64, dy: f64) {
+fn start_resize(
+    app: AppHandle,
+    direction: String,
+    dx: f64,
+    dy: f64,
+    base_width: f64,
+    base_height: f64,
+) {
     let Some(panel) = app.get_webview_window("panel") else {
         return;
     };
@@ -526,37 +625,18 @@ fn start_resize(app: AppHandle, direction: String, dx: f64, dy: f64) {
     let (Ok(size), Ok(pos)) = (panel.outer_size(), panel.outer_position()) else {
         return;
     };
-    let mut w = size.width as f64 / scale;
-    let mut h = size.height as f64 / scale;
-    let mut x = pos.x as f64 / scale;
-    let mut y = pos.y as f64 / scale;
-    if direction.contains("east") {
-        w += dx;
-    }
-    if direction.contains("west") {
-        w -= dx;
-        x += dx;
-    }
-    if direction.contains("south") {
-        h += dy;
-    }
-    if direction.contains("north") {
-        h -= dy;
-        y += dy;
-    }
-    if w < 420.0 {
-        if direction.contains("west") {
-            x -= 420.0 - w;
-        }
-        w = 420.0;
-    }
-    if h < 360.0 {
-        if direction.contains("north") {
-            y -= 360.0 - h;
-        }
-        h = 360.0;
-    }
-    let _ = panel.set_size(LogicalSize::new(w, h));
+    let (x, y, width, height) = resize_target(
+        &direction,
+        base_width,
+        base_height,
+        dx,
+        dy,
+        pos.x as f64 / scale,
+        pos.y as f64 / scale,
+        size.width as f64 / scale,
+        size.height as f64 / scale,
+    );
+    let _ = panel.set_size(LogicalSize::new(width, height));
     let _ = panel.set_position(LogicalPosition::new(x, y));
 }
 
@@ -778,6 +858,15 @@ fn save_panel_list_width(state: tauri::State<'_, AppState>, width: f64) {
         "panel_list_width",
         &clamp_panel_list_width(width).to_string(),
     );
+}
+
+/// Simpan cabang tree yang tertutup. Dipakai panel dan jendela
+/// utama, settingnya berbagi.
+#[tauri::command]
+fn save_tree_closed(state: tauri::State<'_, AppState>, keys: Vec<String>) {
+    let joined = parse_tree_closed(&keys.join(",")).join(",");
+    let db = lock_db(&state);
+    let _ = db::set_setting(&db, "tree_closed", &joined);
 }
 
 #[tauri::command]
@@ -1406,6 +1495,7 @@ pub fn run() {
             get_settings,
             save_window_size,
             save_panel_list_width,
+            save_tree_closed,
             set_hotkey,
             reset_hotkeys,
             set_history_enabled,
@@ -1612,6 +1702,90 @@ mod tests {
         assert_eq!(settings.hotkey_last, "ctrl+o");
         assert!(!settings.history_enabled);
         assert!(settings.history_paused);
+    }
+
+    #[test]
+    fn resize_target_from_anchor() {
+        // East: lebar dari acuan + jarak total, posisi tidak berubah.
+        // Perintah dobel dengan jarak yang sama menghasilkan target
+        // yang sama, tidak menumpuk.
+        let target = resize_target("east", 860.0, 560.0, 120.0, 0.0, 100.0, 50.0, 860.0, 560.0);
+        assert_eq!(target, (100.0, 50.0, 980.0, 560.0));
+        let again = resize_target("east", 860.0, 560.0, 120.0, 0.0, 100.0, 50.0, 980.0, 560.0);
+        assert_eq!(again, target);
+
+        // West: sisi kanan tetap di 960, sisi kiri yang bergerak.
+        let target = resize_target("west", 860.0, 560.0, -60.0, 0.0, 100.0, 50.0, 860.0, 560.0);
+        assert_eq!(target, (40.0, 50.0, 920.0, 560.0));
+        assert_eq!(target.0 + target.2, 960.0);
+
+        // North: sisi bawah tetap di 610.
+        let target = resize_target("north", 860.0, 560.0, 0.0, 80.0, 100.0, 50.0, 860.0, 560.0);
+        assert_eq!(target, (100.0, 130.0, 860.0, 480.0));
+        assert_eq!(target.1 + target.3, 610.0);
+
+        // Sudut northwest: kanan dan bawah sama-sama diam.
+        let target = resize_target(
+            "northwest", 860.0, 560.0, 100.0, 60.0, 100.0, 50.0, 860.0, 560.0,
+        );
+        assert_eq!(target, (200.0, 110.0, 760.0, 500.0));
+        assert_eq!(target.0 + target.2, 960.0);
+        assert_eq!(target.1 + target.3, 610.0);
+
+        // South: tinggi dari acuan + jarak.
+        let target = resize_target("south", 860.0, 560.0, 0.0, -100.0, 100.0, 50.0, 860.0, 560.0);
+        assert_eq!(target, (100.0, 50.0, 860.0, 460.0));
+    }
+
+    #[test]
+    fn resize_target_clamps_minimum() {
+        // Tarik east jauh ke kiri: berhenti di lebar minimum 420.
+        let target = resize_target("east", 860.0, 560.0, -900.0, 0.0, 100.0, 50.0, 860.0, 560.0);
+        assert_eq!(target, (100.0, 50.0, 420.0, 560.0));
+
+        // Tarik west melewati minimum: lebar 420 dan sisi kanan
+        // tetap, jadi x berhenti di 960 - 420.
+        let target = resize_target("west", 860.0, 560.0, 900.0, 0.0, 100.0, 50.0, 860.0, 560.0);
+        assert_eq!(target, (540.0, 50.0, 420.0, 560.0));
+
+        // Tarik north melewati minimum: tinggi 360, bawah tetap.
+        let target = resize_target("north", 860.0, 560.0, 0.0, 900.0, 100.0, 50.0, 860.0, 560.0);
+        assert_eq!(target, (100.0, 250.0, 860.0, 360.0));
+
+        // Nilai rusak tidak membuat target NaN.
+        let target = resize_target(
+            "southeast", f64::NAN, f64::INFINITY, f64::NAN, 10.0, 0.0, 0.0, 860.0, 560.0,
+        );
+        assert_eq!(target, (0.0, 0.0, 860.0, 570.0));
+    }
+
+    #[test]
+    fn tree_closed_roundtrip_and_validation() {
+        assert_eq!(parse_tree_closed(""), Vec::<String>::new());
+        assert_eq!(
+            parse_tree_closed("folder:3,none,history,pinned"),
+            vec![
+                "folder:3".to_string(),
+                "none".to_string(),
+                "history".to_string(),
+                "pinned".to_string()
+            ]
+        );
+        // Key rusak dan dobel dibuang.
+        assert_eq!(
+            parse_tree_closed("folder:x,folder:,aneh,folder:3,folder:3, none "),
+            vec!["folder:3".to_string(), "none".to_string()]
+        );
+
+        let conn = rusqlite::Connection::open_in_memory().expect("in-memory");
+        let (fts, _) = db::init(&conn).expect("init");
+        let database = db::Db { conn, fts };
+        assert!(load_settings(&database).tree_closed.is_empty());
+        db::set_setting(&database, "tree_closed", "folder:7,history").expect("simpan tree");
+        assert_eq!(
+            load_settings(&database).tree_closed,
+            vec!["folder:7".to_string(), "history".to_string()]
+        );
     }
 
     #[test]

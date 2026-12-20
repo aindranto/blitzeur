@@ -6,15 +6,16 @@ Blitzeur tinggal di tray. Semua data tersimpan lokal di komputer sendiri, dalam 
 
 ## Cara pakai
 
-- **Ctrl+U** membuka dan menutup panel cepat. Panel selalu muncul di tengah layar tempat aplikasi tujuan berada, dan ukurannya bisa diseret dari tepi atau sudut. Ukuran terakhir diingat, posisinya tidak: tiap dibuka panel kembali ke tengah.
-- Ketik untuk mencari templat dan riwayat teks. Panah atas dan bawah untuk memilih.
+- **Ctrl+U** membuka dan menutup panel cepat. Panel selalu muncul di tengah layar tempat aplikasi tujuan berada, dan ukurannya bisa diseret dari tepi atau sudut mengikuti gerakan mouse. Ukuran terakhir diingat, posisinya tidak: tiap dibuka panel kembali ke tengah.
+- Daftar panel berbentuk tree: folder bisa dibuka dan ditutup, templat menjorok di dalamnya, templat disematkan berkumpul di cabang Disematkan paling atas, dan riwayat clipboard jadi cabang sendiri paling bawah. Keadaan buka-tutup folder diingat dan sama di panel dan jendela utama. Panah atas dan bawah memilih baris, panah kanan membuka folder atau masuk ke isinya, panah kiri menutup folder atau naik ke foldernya, Enter pada folder membuka-tutup dan Enter pada templat menempel. Folder terpilih menampilkan ringkasan isinya di pratinjau samping.
+- Ketik untuk mencari templat dan riwayat teks. Saat mencari, daftar jadi datar hasil pencarian, termasuk isi folder yang tertutup. Mengosongkan pencarian kembali ke tree.
 - Isi lengkap item terpilih tampil sebagai pratinjau di samping daftar. Untuk templat bermakro, pratinjau menampilkan hasil olahannya, bukan rumusnya. Kalau panel diseret sempit, pratinjau pindah ke bawah daftar. Lebar kolom daftar bisa diseret dan ikut diingat.
 - **Enter** menempel item terpilih ke aplikasi tujuan.
-- **1 sampai 9** menempel templat sesuai nomor badge, saat kotak pencarian kosong. **Alt+1 sampai Alt+9** bekerja kapan pun panel terbuka.
+- **1 sampai 9** menempel baris sesuai nomor badge, saat kotak pencarian kosong. Badge hanya untuk baris templat dan riwayat yang terlihat, baris folder tidak bernomor. **Alt+1 sampai Alt+9** bekerja kapan pun panel terbuka.
 - **Ctrl+C** menyalin hasil olahan item terpilih ke clipboard saja, tanpa menempel dan tanpa menjalankan aksi makro.
 - **Esc** menutup panel, atau membatalkan langkah pilih/konfirmasi makro.
 - **Ctrl+O** menempel ulang templat terakhir yang dipakai. Kalau templat itu berisi pilihan daftar atau perintah buka, panel dibuka untuk memilih atau mengonfirmasi.
-- Tombol **Kelola** di panel, atau klik ikon tray, membuka jendela utama untuk menambah, mengubah, dan menghapus folder serta templat. Templat yang disematkan selalu tampil di atas panel. Ukuran jendela utama juga bisa diubah dan diingat.
+- Tombol **Kelola** di panel, atau klik ikon tray, membuka jendela utama untuk menambah, mengubah, dan menghapus folder serta templat. Daftar templat di jendela utama juga berbentuk tree folder yang bisa dibuka-tutup; pencarian di sana tetap datar. Templat yang disematkan selalu tampil di cabang Disematkan paling atas panel. Ukuran jendela utama juga bisa diubah dan diingat.
 - Menutup jendela utama hanya menyembunyikan Blitzeur ke tray. Keluar sepenuhnya lewat menu tray.
 
 Saat pertama kali jalan, Blitzeur mengisi beberapa templat contoh berlabel "Contoh:" supaya bisa langsung dicoba. Contoh itu aman dihapus.
@@ -104,7 +105,7 @@ Ctrl+U untuk panel dan Ctrl+O untuk tempel item terakhir adalah bawaan. Keduanya
 
 Sebelum panel dibuka, Blitzeur mencatat jendela yang sedang aktif. Saat Enter ditekan, panel disembunyikan, fokus dikembalikan ke jendela tujuan, isi item ditulis ke clipboard, lalu Ctrl+V dikirim. Sesudahnya clipboard lama dipulihkan, baik isinya teks maupun gambar, selama tidak ada aplikasi lain yang menulis clipboard di tengah jalan. Tempelan dari Blitzeur sendiri tidak ikut tercatat sebagai riwayat baru. Untuk templat bermakro, clipboard lama dibaca sebelum urutan dimulai, jadi `%Clip()%` mengambil clipboard asli pengguna.
 
-## Keterbatasan v0.3
+## Keterbatasan v0.4
 
 - Belum ada singkatan otomatis, teks berformat (RTF), kamus substitusi, atau impor data dari aplikasi lain.
 - Riwayat hanya mencatat teks dan gambar. File dari Explorer tidak dicatat, dan gambar di atas 10 MB dilewati.
@@ -129,6 +130,8 @@ Hasilnya installer NSIS di `src-tauri/target/release/bundle/nsis/` dan exe porta
 Teknologi: Tauri 2 dengan WebView2, inti Rust, SQLite dengan WAL dan pencarian FTS5. Antarmuka HTML/CSS/JS biasa tanpa framework.
 
 ## Versi
+
+0.4.0: daftar tree folder di panel dan jendela utama dengan keadaan buka-tutup yang diingat, riwayat clipboard sebagai cabang sendiri, pencarian tetap datar, dan seret ukuran panel dihitung dari acuan titik tekan awal supaya tidak melonjak.
 
 0.3.0: makro templat lengkap kecuali kamus substitusi, pratinjau hasil olahan di panel dan editor, langkah pilih List dan konfirmasi Open di panel, tombol sisip makro di editor.
 

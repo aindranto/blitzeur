@@ -55,6 +55,9 @@
 
   var settings = null;
   var settingsLoaded = false;
+  // Cabang tree yang tertutup, key -> true. Settingnya berbagi
+  // dengan panel, jadi buka-tutupnya sama di dua tempat.
+  var closedBranches = {};
   var loadedMainSize = null;
   var currentPage = "templates";
   var capturing = null; // "panel" | "last" | null
@@ -133,51 +136,115 @@
     return items.filter(function (i) { return i.folder_id === activeFolder; });
   }
 
+  function itemRow(item, treeChild) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "item-row" + (treeChild ? " tree-child" : "") +
+      (item.id === editingId ? " sel" : "");
+
+    var t = document.createElement("span");
+    t.className = "t";
+    if (treeChild) t.appendChild(window.BZ.icon("doc"));
+    var name = document.createElement("span");
+    name.className = "hist-name";
+    name.textContent = item.name;
+    t.appendChild(name);
+    if (item.pinned) {
+      var pin = document.createElement("span");
+      pin.className = "pin";
+      pin.textContent = "disematkan";
+      t.appendChild(pin);
+    }
+    btn.appendChild(t);
+
+    var p = document.createElement("span");
+    p.className = "p";
+    p.textContent = item.body.replace(/\s+/g, " ");
+    btn.appendChild(p);
+
+    var m = document.createElement("span");
+    m.className = "m";
+    var parts = [];
+    if (item.folder_name) parts.push(item.folder_name);
+    parts.push(item.use_count > 0 ? "dipakai " + item.use_count + "x" : "belum dipakai");
+    m.textContent = parts.join(" · ");
+    btn.appendChild(m);
+
+    btn.addEventListener("click", function () { editItem(item); });
+    return btn;
+  }
+
+  function toggleBranch(key) {
+    if (closedBranches[key]) delete closedBranches[key];
+    else closedBranches[key] = true;
+    invoke("save_tree_closed", { keys: Object.keys(closedBranches) })
+      .catch(function () {});
+    renderItems();
+  }
+
   function renderItems() {
     itemsEl.innerHTML = "";
     var rows = visibleItems();
-    if (rows.length === 0) {
+    if (rows.length === 0 && searchEl.value.trim()) {
+      var emptySearch = document.createElement("div");
+      emptySearch.className = "list-empty";
+      emptySearch.textContent = "Tidak ada templat yang cocok dengan pencarian.";
+      itemsEl.appendChild(emptySearch);
+      return;
+    }
+
+    // Mencari: daftar datar seperti sebelumnya. Tanpa pencarian:
+    // tree folder yang bisa dibuka-tutup, mengikuti filter folder
+    // di sidebar bila ada yang dipilih.
+    if (searchEl.value.trim()) {
+      rows.forEach(function (item) {
+        itemsEl.appendChild(itemRow(item, false));
+      });
+      return;
+    }
+
+    var treeFolders = folders;
+    if (activeFolder === 0) treeFolders = [];
+    else if (activeFolder !== null) {
+      treeFolders = folders.filter(function (f) { return f.id === activeFolder; });
+    }
+    var branches = window.BZ.buildTree(treeFolders, rows, null);
+    if (branches.length === 0) {
       var empty = document.createElement("div");
       empty.className = "list-empty";
-      empty.textContent = searchEl.value.trim()
-        ? "Tidak ada templat yang cocok dengan pencarian."
-        : "Belum ada templat di sini. Buat lewat tombol Templat baru.";
+      empty.textContent = "Belum ada templat di sini. Buat lewat tombol Templat baru.";
       itemsEl.appendChild(empty);
       return;
     }
-    rows.forEach(function (item) {
-      var btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "item-row" + (item.id === editingId ? " sel" : "");
-
-      var t = document.createElement("span");
-      t.className = "t";
-      var name = document.createElement("span");
-      name.textContent = item.name;
-      t.appendChild(name);
-      if (item.pinned) {
-        var pin = document.createElement("span");
-        pin.className = "pin";
-        pin.textContent = "disematkan";
-        t.appendChild(pin);
+    window.BZ.visibleRows(branches, closedBranches).forEach(function (row) {
+      if (row.type === "branch") {
+        var branch = row.branch;
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "tree-branch-row";
+        var chev = window.BZ.icon("chevron");
+        chev.className += " tree-chevron" + (row.open ? " open" : "");
+        btn.appendChild(chev);
+        btn.appendChild(window.BZ.icon("folder"));
+        var name = document.createElement("span");
+        name.className = "tree-branch-name";
+        name.textContent = branch.label;
+        btn.appendChild(name);
+        var cnt = document.createElement("span");
+        cnt.className = "cnt";
+        cnt.textContent = String(branch.children.length);
+        btn.appendChild(cnt);
+        btn.addEventListener("click", function () { toggleBranch(branch.key); });
+        itemsEl.appendChild(btn);
+        if (row.open && branch.children.length === 0) {
+          var note = document.createElement("div");
+          note.className = "list-empty small tree-note";
+          note.textContent = "Folder ini masih kosong.";
+          itemsEl.appendChild(note);
+        }
+      } else {
+        itemsEl.appendChild(itemRow(row.item, true));
       }
-      btn.appendChild(t);
-
-      var p = document.createElement("span");
-      p.className = "p";
-      p.textContent = item.body.replace(/\s+/g, " ");
-      btn.appendChild(p);
-
-      var m = document.createElement("span");
-      m.className = "m";
-      var parts = [];
-      if (item.folder_name) parts.push(item.folder_name);
-      parts.push(item.use_count > 0 ? "dipakai " + item.use_count + "x" : "belum dipakai");
-      m.textContent = parts.join(" · ");
-      btn.appendChild(m);
-
-      btn.addEventListener("click", function () { editItem(item); });
-      itemsEl.appendChild(btn);
     });
   }
 
@@ -494,6 +561,11 @@
   function applySettings(s) {
     settings = s;
     settingsLoaded = true;
+    closedBranches = {};
+    (s.tree_closed || []).forEach(function (key) {
+      closedBranches[key] = true;
+    });
+    renderItems();
     if (s.main_width && s.main_height) {
       loadedMainSize = { width: s.main_width, height: s.main_height };
     }

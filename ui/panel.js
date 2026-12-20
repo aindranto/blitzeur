@@ -23,9 +23,16 @@
   var promptSelected = 0;
 
   var settings = null;
+  var folders = [];
   var items = [];
   var histories = [];
-  // Daftar gabungan: {type:"item", item} lalu {type:"history", hist}.
+  var branches = [];
+  // Cabang tree yang tertutup, key -> true. Tersimpan di setting
+  // dan berbagi dengan jendela utama.
+  var closedBranches = {};
+  var searching = false;
+  // Baris terlihat: {type:"branch"|"item"|"history", ...}.
+  // Saat mencari daftarnya datar tanpa baris cabang.
   var entries = [];
   var selected = 0;
   var debounce = null;
@@ -79,6 +86,10 @@
 
   function applySettings(s) {
     settings = s;
+    closedBranches = {};
+    (s && s.tree_closed ? s.tree_closed : []).forEach(function (key) {
+      closedBranches[key] = true;
+    });
     if (s && s.panel_list_width) {
       leftEl.style.width = Math.round(s.panel_list_width) + "px";
     }
@@ -90,12 +101,55 @@
     selected = idx;
   }
 
+  function isPasteable(entry) {
+    return !!entry && entry.type !== "branch";
+  }
+
+  // Susun ulang baris terlihat dari data terakhir. preserveKey
+  // menjaga pilihan pada baris yang sama sesudah cabang
+  // dibuka-tutup; tanpa itu pilihan ke baris tempel pertama.
+  function rebuildEntries(preserveKey) {
+    if (searching) {
+      branches = [];
+      entries = items.map(function (item) { return { type: "item", item: item }; })
+        .concat(histories.map(function (hist) { return { type: "history", hist: hist }; }));
+    } else {
+      branches = window.BZ.buildTree(
+        folders, items, historyEnabled() ? histories : null);
+      entries = window.BZ.visibleRows(branches, closedBranches);
+    }
+    var idx = -1;
+    if (preserveKey) {
+      for (var i = 0; i < entries.length; i++) {
+        if (window.BZ.rowKey(entries[i]) === preserveKey) { idx = i; break; }
+      }
+    }
+    if (idx === -1) {
+      idx = 0;
+      for (var j = 0; j < entries.length; j++) {
+        if (isPasteable(entries[j])) { idx = j; break; }
+      }
+    }
+    selected = entries.length ? Math.min(idx, entries.length - 1) : 0;
+    revealed = false;
+    previewKey = null;
+  }
+
+  function toggleBranch(key) {
+    if (closedBranches[key]) delete closedBranches[key];
+    else closedBranches[key] = true;
+    invoke("save_tree_closed", { keys: Object.keys(closedBranches) })
+      .catch(function () {});
+    rebuildEntries("branch:" + key);
+    render();
+  }
+
   function render() {
     listEl.innerHTML = "";
     if (entries.length === 0) {
       var empty = document.createElement("div");
       empty.className = "panel-empty";
-      if (qEl.value.trim()) {
+      if (searching) {
         empty.textContent = "Tidak ada templat atau riwayat yang cocok. Coba kata lain.";
       } else if (historyEnabled()) {
         empty.textContent = "Belum ada templat dan riwayat masih kosong. Tambah templat lewat Kelola, atau salin teks atau gambar untuk mengisi riwayat.";
@@ -114,23 +168,71 @@
     if (selected < 0) selected = 0;
 
     var lastGroup = null;
+    var badge = 0; // badge 1-9 hanya untuk baris yang bisa ditempel
     entries.forEach(function (entry, idx) {
-      var group = entry.type === "item" ? groupLabel(entry.item) : "Riwayat clipboard";
-      if (group !== lastGroup) {
-        lastGroup = group;
-        var sec = document.createElement("div");
-        sec.className = "panel-sec";
-        sec.textContent = group;
-        listEl.appendChild(sec);
+      if (searching) {
+        var group = entry.type === "item" ? groupLabel(entry.item) : "Riwayat clipboard";
+        if (group !== lastGroup) {
+          lastGroup = group;
+          var sec = document.createElement("div");
+          sec.className = "panel-sec";
+          sec.textContent = group;
+          listEl.appendChild(sec);
+        }
       }
+
       var row = document.createElement("div");
-      row.className = "panel-row" + (idx === selected ? " sel" : "");
       row.setAttribute("data-idx", String(idx));
+
+      if (entry.type === "branch") {
+        var branch = entry.branch;
+        row.className = "panel-row tree-branch" + (idx === selected ? " sel" : "");
+        var chev = window.BZ.icon("chevron");
+        chev.className += " tree-chevron" + (entry.open ? " open" : "");
+        row.appendChild(chev);
+        row.appendChild(window.BZ.icon(
+          branch.kind === "history" ? "history" : "folder"));
+        var bname = document.createElement("span");
+        bname.className = "nm tree-branch-name";
+        bname.textContent = branch.label;
+        row.appendChild(bname);
+        var bmeta = document.createElement("span");
+        bmeta.className = "meta";
+        bmeta.textContent = String(branch.children.length);
+        row.appendChild(bmeta);
+        row.addEventListener("mouseenter", function () {
+          selectEntry(idx);
+          render();
+        });
+        row.addEventListener("click", function () {
+          selectEntry(idx);
+          toggleBranch(branch.key);
+        });
+        listEl.appendChild(row);
+
+        // Cabang riwayat terbuka tapi kosong: beri tahu, jangan diam.
+        if (branch.kind === "history" && entry.open && branch.children.length === 0) {
+          var note = document.createElement("div");
+          note.className = "panel-empty small tree-note";
+          note.textContent = settings && settings.history_paused
+            ? "Pencatatan sedang dijeda, jadi belum ada riwayat baru."
+            : "Belum ada riwayat. Teks dan gambar yang disalin akan muncul di sini.";
+          listEl.appendChild(note);
+        }
+        return;
+      }
+
+      badge++;
+      row.className = "panel-row" + (searching ? "" : " tree-child") +
+        (idx === selected ? " sel" : "");
 
       var num = document.createElement("span");
       num.className = "num";
-      num.textContent = idx < 9 ? String(idx + 1) : "";
+      num.textContent = badge <= 9 ? String(badge) : "";
       row.appendChild(num);
+      if (!searching) {
+        row.appendChild(window.BZ.icon(entry.type === "history" ? "history" : "doc"));
+      }
 
       var nm = document.createElement("span");
       nm.className = "nm";
@@ -138,6 +240,14 @@
       meta.className = "meta";
       if (entry.type === "item") {
         nm.textContent = entry.item.name;
+        if (entry.item.pinned && entry.branchKey !== "pinned") {
+          var pinTag = document.createElement("span");
+          pinTag.className = "pin-tag";
+          pinTag.textContent = "disematkan";
+          row.appendChild(nm);
+          row.appendChild(pinTag);
+          nm = null;
+        }
         meta.textContent = entry.item.use_count > 0 ? entry.item.use_count + "x" : "";
       } else {
         nm.textContent = window.BZ.historyLabel(entry.hist);
@@ -165,21 +275,6 @@
       listEl.appendChild(row);
     });
 
-    // Riwayat menyala tapi masih kosong: beri tahu, jangan diam saja.
-    // Saat mencari dan tidak ada yang cocok, bagian ini disembunyikan.
-    if (historyEnabled() && histories.length === 0 && !qEl.value.trim()) {
-      var sec2 = document.createElement("div");
-      sec2.className = "panel-sec";
-      sec2.textContent = "Riwayat clipboard";
-      listEl.appendChild(sec2);
-      var note = document.createElement("div");
-      note.className = "panel-empty small";
-      note.textContent = settings.history_paused
-        ? "Pencatatan sedang dijeda, jadi belum ada riwayat baru."
-        : "Belum ada riwayat. Teks dan gambar yang disalin akan muncul di sini.";
-      listEl.appendChild(note);
-    }
-
     var selEl = listEl.querySelector(".panel-row.sel");
     if (selEl) selEl.scrollIntoView({ block: "nearest" });
     renderPreview();
@@ -193,6 +288,44 @@
   function renderPreview() {
     var entry = entries[selected];
     if (!entry) return;
+    if (entry.type === "branch") {
+      var branch = entry.branch;
+      var bkey = "branch:" + branch.key + ":" + branch.children.length +
+        (entry.open ? ":open" : ":closed");
+      if (bkey === previewKey) return;
+      previewKey = bkey;
+      previewToken++;
+      var unit = branch.kind === "history" ? "entri riwayat" : "templat";
+      setPreviewHead(branch.label,
+        branch.children.length + " " + unit +
+        (entry.open ? "" : " · tertutup"));
+      previewEl.innerHTML = "";
+      if (branch.children.length === 0) {
+        var bnote = document.createElement("div");
+        bnote.className = "preview-note";
+        bnote.textContent = branch.kind === "history"
+          ? "Belum ada riwayat. Teks dan gambar yang disalin akan muncul di sini."
+          : "Folder ini masih kosong. Tambah templat lewat Kelola.";
+        previewEl.appendChild(bnote);
+      } else {
+        branch.children.forEach(function (child) {
+          var line = document.createElement("div");
+          line.className = "preview-tree-line";
+          line.textContent = child.type === "item"
+            ? child.item.name
+            : window.BZ.historyLabel(child.hist);
+          previewEl.appendChild(line);
+        });
+      }
+      var bhint = document.createElement("div");
+      bhint.className = "preview-note";
+      bhint.textContent = entry.open
+        ? "Enter atau panah kiri menutup cabang ini."
+        : "Enter atau panah kanan membuka cabang ini.";
+      previewEl.appendChild(bhint);
+      previewEl.scrollTop = 0;
+      return;
+    }
     var key = entry.type + ":" +
       (entry.type === "item" ? entry.item.id : entry.hist.id) +
       (revealed ? ":r" : "");
@@ -341,7 +474,8 @@
   function load() {
     var seq = ++loadSeq;
     var query = qEl.value.trim() || null;
-    var jobs = [invoke("list_items", { query: query })];
+    searching = !!query;
+    var jobs = [invoke("list_folders"), invoke("list_items", { query: query })];
     if (historyEnabled()) {
       jobs.push(invoke("list_history", { query: query }));
     } else {
@@ -350,14 +484,11 @@
     Promise.all(jobs)
       .then(function (res) {
         if (seq !== loadSeq) return;
-        items = res[0] || [];
-        histories = res[1] || [];
-        entries = items.map(function (item) { return { type: "item", item: item }; })
-          .concat(histories.map(function (hist) { return { type: "history", hist: hist }; }));
-        selected = 0;
-        revealed = false;
-        previewKey = null;
+        folders = res[0] || [];
+        items = res[1] || [];
+        histories = res[2] || [];
         previewCache = {};
+        rebuildEntries(null);
         render();
       })
       .catch(function (e) {
@@ -393,7 +524,7 @@
 
   function pasteSelected() {
     var entry = entries[selected];
-    if (!entry) return;
+    if (!isPasteable(entry)) return;
     showMessage("");
     if (entry.type === "item") {
       startMacroFlow(entry.item.id, "paste");
@@ -406,7 +537,7 @@
 
   function copySelected() {
     var entry = entries[selected];
-    if (!entry) return;
+    if (!isPasteable(entry)) return;
     showMessage("");
     if (entry.type === "item") {
       // Salin hasil olahan; List ditanyakan, aksi tidak dijalankan.
@@ -580,9 +711,42 @@
       ev.preventDefault();
       selectEntry(Math.max(selected - 1, 0));
       render();
+    } else if (ev.key === "ArrowRight") {
+      var rightEntry = entries[selected];
+      if (rightEntry && rightEntry.type === "branch") {
+        ev.preventDefault();
+        if (!rightEntry.open) {
+          toggleBranch(rightEntry.branch.key);
+        } else if (rightEntry.branch.children.length) {
+          selectEntry(Math.min(selected + 1, entries.length - 1));
+          render();
+        }
+      }
+    } else if (ev.key === "ArrowLeft") {
+      var leftEntry = entries[selected];
+      if (leftEntry && leftEntry.type === "branch" && leftEntry.open) {
+        ev.preventDefault();
+        toggleBranch(leftEntry.branch.key);
+      } else if (leftEntry && leftEntry.branchKey) {
+        // Naik ke baris cabang induknya.
+        for (var bi = selected - 1; bi >= 0; bi--) {
+          if (entries[bi].type === "branch" &&
+              entries[bi].branch.key === leftEntry.branchKey) {
+            ev.preventDefault();
+            selectEntry(bi);
+            render();
+            break;
+          }
+        }
+      }
     } else if (ev.key === "Enter") {
       ev.preventDefault();
-      pasteSelected();
+      var enterEntry = entries[selected];
+      if (enterEntry && enterEntry.type === "branch") {
+        toggleBranch(enterEntry.branch.key);
+      } else {
+        pasteSelected();
+      }
     } else if ((ev.ctrlKey || ev.metaKey) && (ev.key === "c" || ev.key === "C")) {
       // Salin entri terpilih, kecuali pengguna sedang menyalin
       // teks pencarian yang ia tandai sendiri.
@@ -592,13 +756,20 @@
         copySelected();
       }
     } else if (/^[1-9]$/.test(ev.key) && (ev.altKey || qEl.value.trim() === "")) {
-      // Angka cepat: Alt+angka selalu, angka polos saat pencarian kosong.
-      var idx = Number(ev.key) - 1;
-      if (idx < entries.length) {
-        ev.preventDefault();
-        selectEntry(idx);
-        render();
-        pasteSelected();
+      // Angka cepat sesuai badge: baris tempel terlihat ke-n.
+      // Alt+angka selalu, angka polos saat pencarian kosong.
+      var want = Number(ev.key);
+      var seen = 0;
+      for (var di = 0; di < entries.length; di++) {
+        if (!isPasteable(entries[di])) continue;
+        seen++;
+        if (seen === want) {
+          ev.preventDefault();
+          selectEntry(di);
+          render();
+          pasteSelected();
+          break;
+        }
       }
     }
   });
@@ -652,29 +823,43 @@
     document.addEventListener("mouseup", onUp);
   });
 
-  // Pegangan tepi/sudut: seret ukuran jendela lewat Rust. Ukuran hanya
-  // disimpan bila resize terjadi sesudah pegangan benar-benar diseret,
-  // supaya ukuran bawaan saat panel dibuka tidak menimpa yang tersimpan.
+  // Pegangan tepi/sudut: seret ukuran jendela lewat Rust.
+  // Saat pegangan ditekan, posisi mouse layar dan ukuran panel
+  // saat itu dicatat sebagai acuan. Selama seretan yang dikirim
+  // jarak total dari titik awal plus ukuran awal, jadi target
+  // selalu dihitung dari acuan dan perintah yang terlambat atau
+  // dobel tidak menumpuk jadi lonjakan. Ukuran hanya disimpan
+  // bila resize terjadi sesudah pegangan benar-benar diseret,
+  // supaya ukuran bawaan saat panel dibuka tidak menimpa yang
+  // tersimpan.
   var resizeSaveUntil = 0;
   var sizeSaveTimer = null;
-  var resizeDir = null;
+  var resizeDrag = null;
   Array.prototype.forEach.call(document.querySelectorAll(".rz"), function (handle) {
     handle.addEventListener("mousedown", function (ev) {
       ev.preventDefault();
       resizeSaveUntil = Date.now() + 2000;
-      resizeDir = handle.getAttribute("data-dir");
+      resizeDrag = {
+        direction: handle.getAttribute("data-dir"),
+        startX: ev.screenX,
+        startY: ev.screenY,
+        baseWidth: window.innerWidth,
+        baseHeight: window.innerHeight,
+      };
     });
   });
   window.addEventListener("mousemove", function (ev) {
-    if (!resizeDir) return;
+    if (!resizeDrag) return;
     resizeSaveUntil = Date.now() + 2000;
     invoke("start_resize", {
-      direction: resizeDir,
-      dx: ev.movementX || 0,
-      dy: ev.movementY || 0
+      direction: resizeDrag.direction,
+      dx: ev.screenX - resizeDrag.startX,
+      dy: ev.screenY - resizeDrag.startY,
+      baseWidth: resizeDrag.baseWidth,
+      baseHeight: resizeDrag.baseHeight,
     }).catch(function () {});
   });
-  window.addEventListener("mouseup", function () { resizeDir = null; });
+  window.addEventListener("mouseup", function () { resizeDrag = null; });
   window.addEventListener("resize", function () {
     if (Date.now() > resizeSaveUntil) return;
     // Seretan panjang: tiap resize memperpanjang jendelanya.

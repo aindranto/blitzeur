@@ -38,6 +38,104 @@ window.BZ = {
     return "(kosong)";
   },
 
+  // ---------- tree folder (panel dan jendela utama) ----------
+
+  // Susun cabang tree dari folder, templat, dan riwayat.
+  // Urutan mengikuti data: cabang Disematkan dulu (templat
+  // disematkan pindah ke sini, tidak dobel di foldernya), lalu
+  // folder sesuai urutan list_folders, lalu Tanpa folder, lalu
+  // Riwayat clipboard. histories null berarti tanpa cabang
+  // riwayat (jendela utama); array kosong tetap membuat cabang.
+  buildTree(folders, items, histories) {
+    folders = folders || [];
+    items = items || [];
+    var branches = [];
+    var knownFolder = {};
+    folders.forEach(function (f) { knownFolder[f.id] = true; });
+
+    function itemEntry(item, branchKey) {
+      return { type: "item", item: item, branchKey: branchKey };
+    }
+
+    var pinned = items.filter(function (i) { return i.pinned; });
+    if (pinned.length) {
+      branches.push({
+        key: "pinned", kind: "pinned", label: "Disematkan", folderId: null,
+        children: pinned.map(function (i) { return itemEntry(i, "pinned"); }),
+      });
+    }
+    folders.forEach(function (folder) {
+      var key = "folder:" + folder.id;
+      branches.push({
+        key: key, kind: "folder", label: folder.name, folderId: folder.id,
+        children: items
+          .filter(function (i) { return !i.pinned && i.folder_id === folder.id; })
+          .map(function (i) { return itemEntry(i, key); }),
+      });
+    });
+    var noFolder = items.filter(function (i) {
+      return !i.pinned && (!i.folder_id || !knownFolder[i.folder_id]);
+    });
+    if (noFolder.length) {
+      branches.push({
+        key: "none", kind: "none", label: "Tanpa folder", folderId: null,
+        children: noFolder.map(function (i) { return itemEntry(i, "none"); }),
+      });
+    }
+    if (histories) {
+      branches.push({
+        key: "history", kind: "history", label: "Riwayat clipboard", folderId: null,
+        children: histories.map(function (hist) {
+          return { type: "history", hist: hist, branchKey: "history" };
+        }),
+      });
+    }
+    return branches;
+  },
+
+  // Baris yang terlihat: baris cabang selalu tampil, anaknya hanya
+  // bila cabang terbuka. closed adalah peta key -> true.
+  visibleRows(branches, closed) {
+    closed = closed || {};
+    var rows = [];
+    (branches || []).forEach(function (branch) {
+      var open = !closed[branch.key];
+      rows.push({ type: "branch", branch: branch, branchKey: branch.key, open: open });
+      if (open) {
+        branch.children.forEach(function (child) { rows.push(child); });
+      }
+    });
+    return rows;
+  },
+
+  // Identitas stabil satu baris, untuk menjaga pilihan saat tree
+  // dibuka-tutup atau daftar dimuat ulang.
+  rowKey(row) {
+    if (!row) return "";
+    if (row.type === "branch") return "branch:" + row.branch.key;
+    if (row.type === "item") return "item:" + row.item.id;
+    return "history:" + row.hist.id;
+  },
+
+  // Ikon garis kecil (SVG, bukan emoji): folder, dokumen, riwayat,
+  // panah cabang. Isinya tetap dari kode sendiri, aman innerHTML.
+  icon(name) {
+    var paths = {
+      folder: '<path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.5 2h4.5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/>',
+      doc: '<path d="M4 2.5h5L12 5.5v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/><path d="M9 2.5v3h3"/>',
+      history: '<path d="M3.5 8a4.5 4.5 0 1 1 1.3 3.2"/><path d="M3.5 12.5v-3h3"/><path d="M8 5.5V8l2 1.2"/>',
+      chevron: '<path d="M6 3.5 10.5 8 6 12.5"/>',
+    };
+    var span = document.createElement("span");
+    span.className = "tree-icon tree-icon-" + name;
+    span.setAttribute("aria-hidden", "true");
+    span.innerHTML =
+      '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" ' +
+      'stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" ' +
+      'stroke-linecap="round">' + (paths[name] || paths.doc) + "</svg>";
+    return span;
+  },
+
   // "ctrl+alt+u" -> "Ctrl+Alt+U", "super+space" -> "Win+Space".
   formatHotkey(value) {
     if (!value) return "";
