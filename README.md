@@ -135,6 +135,8 @@ Teknologi: Tauri 2 dengan WebView2, inti Rust, SQLite dengan WAL dan pencarian F
 
 ## Versi
 
+0.6.0: kontrol panel diperbaiki, panah tidak lagi menggambar ulang daftar dan hover kursor diam tidak merebut pilihan dari keyboard, klik menempel baris yang diklik. Tema Gelap, Terang, atau Ikuti sistem di Pengaturan, berlaku langsung di panel dan jendela utama.
+
 0.5.1: perbaikan daftar templat dan riwayat jendela utama yang gagal digambar karena nama variabel bertabrakan dengan fungsi bahasa.
 
 0.5.0: penandaan teks sensitif dihapus total, daftar riwayat tampil 20 dulu dengan tombol Muat lebih banyak (disematkan di luar hitungan), dan antarmuka dua bahasa Indonesia/English termasuk nama hari/bulan makro.
@@ -290,6 +292,8 @@ The result is an NSIS installer in `src-tauri/target/release/bundle/nsis/` and a
 Technology: Tauri 2 with WebView2, a Rust core, SQLite with WAL and FTS5 search. The interface is plain HTML/CSS/JS without a framework.
 
 ## Versions
+
+0.6.0: panel controls fixed, arrows no longer redraw the list and a stationary cursor hover no longer steals the selection from the keyboard, clicks paste the clicked row. Dark, Light, or Follow system theme in Settings, applied immediately in the panel and main window.
 
 0.5.1: fixed the main-window template and history lists failing to render because a variable name collided with the language function.
 

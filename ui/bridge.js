@@ -1,8 +1,35 @@
 // Jembatan IPC ke Rust. withGlobalTauri mati, jadi perintah dikirim
 // lewat __TAURI_INTERNALS__ dan hanya perintah terdaftar yang bisa
 // dipanggil. Helper tampilan bersama panel dan jendela utama juga di sini.
+// Tema antarmuka: "dark" bawaan, "light", atau "system" mengikuti
+// prefers-color-scheme Windows dan bereaksi saat berubah.
+var bzThemeSetting = "dark";
+var bzThemeMedia = window.matchMedia
+  ? window.matchMedia("(prefers-color-scheme: light)")
+  : null;
+function bzApplyTheme() {
+  var resolved = bzThemeSetting === "system"
+    ? (bzThemeMedia && bzThemeMedia.matches ? "light" : "dark")
+    : bzThemeSetting;
+  document.documentElement.setAttribute("data-theme", resolved);
+  document.documentElement.style.colorScheme = resolved;
+  return resolved;
+}
+if (bzThemeMedia && bzThemeMedia.addEventListener) {
+  bzThemeMedia.addEventListener("change", function () {
+    if (bzThemeSetting === "system") bzApplyTheme();
+  });
+}
+bzApplyTheme();
+
 window.BZ = {
   t: window.BZI18N.t,
+  setTheme(value) {
+    bzThemeSetting = value === "light" || value === "system" ? value : "dark";
+    bzApplyTheme();
+    return bzThemeSetting;
+  },
+  theme() { return bzThemeSetting; },
   setLanguage: window.BZI18N.setLanguage,
   language: window.BZI18N.language,
   invoke(cmd, args) {

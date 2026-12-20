@@ -1,6 +1,6 @@
 [package]
 name = "blitzeur"
-version = "0.5.1"
+version = "0.6.0"
 description = "Blitzeur - templat teks cepat untuk Windows"
 authors = ["Agung Indra Oktoverianto"]
 edition = "2021"

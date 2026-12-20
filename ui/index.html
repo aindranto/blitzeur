@@ -118,6 +118,18 @@ Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.</p>
         </section>
 
         <section class="settings-block">
+          <h3 data-i18n="themeHeading">Tema</h3>
+          <label for="theme" data-i18n="themeLabel">Tema antarmuka</label>
+          <select id="theme">
+            <option value="dark" data-i18n="themeDark">Gelap</option>
+            <option value="light" data-i18n="themeLight">Terang</option>
+            <option value="system" data-i18n="themeSystem">Ikuti sistem</option>
+          </select>
+          <p class="settings-note" data-i18n="themeNote">Berlaku langsung di panel dan jendela utama. Ikuti sistem membaca tema Windows.</p>
+          <p id="theme-status" class="status"></p>
+        </section>
+
+        <section class="settings-block">
           <h3 data-i18n="hotkeyHeading">Hotkey</h3>
           <label for="hk-panel" data-i18n="quickPanel">Panel cepat</label>
           <input id="hk-panel" class="hotkey-input" type="text" readonly autocomplete="off">

@@ -39,6 +39,12 @@
   // Saat mencari daftarnya datar tanpa baris cabang.
   var entries = [];
   var selected = 0;
+  // Sesudah navigasi keyboard, hover diabaikan sampai mouse
+  // benar-benar bergerak. Kursor diam di atas daftar sesudah
+  // render tidak boleh merebut pilihan dari panah.
+  var keyboardNav = false;
+  var lastMouseX = null;
+  var lastMouseY = null;
   var debounce = null;
   var loadSeq = 0;
 
@@ -90,6 +96,7 @@
   function applySettings(s) {
     settings = s;
     window.BZ.setLanguage(s && s.language);
+    window.BZ.setTheme(s && s.theme);
     closedBranches = {};
     (s && s.tree_closed ? s.tree_closed : []).forEach(function (key) {
       closedBranches[key] = true;
@@ -104,17 +111,40 @@
     selected = idx;
   }
 
-  // Hover hanya memindahkan tanda terpilih dan pratinjau, tanpa
-  // menggambar ulang daftar. Menggambar ulang mengganti elemen baris
-  // di tengah klik sehingga pasangan tekan-lepas putus dan klik hilang.
-  function hoverSelect(idx) {
-    if (idx === selected) return;
+  // Pindah pilihan tanpa menggambar ulang daftar: cukup kelas sel,
+  // pratinjau, dan geser baris terpilih ke pandangan. Menggambar
+  // ulang mengganti elemen baris di tengah klik sehingga pasangan
+  // tekan-lepas putus, dan baris baru di bawah kursor diam menerima
+  // hover hantu yang menarik pilihan balik dari panah.
+  function moveSelection(idx) {
+    if (!entries.length) return;
+    idx = Math.max(0, Math.min(idx, entries.length - 1));
     selectEntry(idx);
+    var selEl = null;
     Array.prototype.forEach.call(listEl.querySelectorAll(".panel-row"), function (row) {
-      row.classList.toggle("sel", Number(row.getAttribute("data-idx")) === idx);
+      var isSel = Number(row.getAttribute("data-idx")) === idx;
+      row.classList.toggle("sel", isSel);
+      if (isSel) selEl = row;
     });
+    if (selEl) selEl.scrollIntoView({ block: "nearest" });
     renderPreview();
   }
+
+  function hoverSelect(idx) {
+    if (keyboardNav || idx === selected) return;
+    moveSelection(idx);
+  }
+
+  // Mouse yang sungguhan bergerak mengakhiri mode keyboard.
+  // Gerakan nol (peristiwa sesudah render/scroll) tidak dihitung.
+  document.addEventListener("mousemove", function (ev) {
+    var moved = (ev.movementX || ev.movementY) ||
+      (lastMouseX !== null &&
+        (ev.clientX !== lastMouseX || ev.clientY !== lastMouseY));
+    lastMouseX = ev.clientX;
+    lastMouseY = ev.clientY;
+    if (moved) keyboardNav = false;
+  });
 
   function isPasteable(entry) {
     return !!entry && entry.type !== "branch" && entry.type !== "loadmore";
@@ -663,12 +693,10 @@
       text.className = "macro-option-text";
       text.textContent = option === "" ? t("empty") : option;
       row.appendChild(text);
+      row.setAttribute("data-idx", String(idx));
       row.addEventListener("mouseenter", function () {
-        promptSelected = idx;
-        Array.prototype.forEach.call(
-          promptBodyEl.querySelectorAll(".macro-option"), function (r, i) {
-            r.classList.toggle("sel", i === idx);
-          });
+        if (keyboardNav) return;
+        movePromptSelection(idx);
       });
       row.addEventListener("click", function () {
         chooseListOption(idx);
@@ -678,6 +706,21 @@
     var selEl = promptBodyEl.querySelector(".macro-option.sel");
     if (selEl) selEl.scrollIntoView({ block: "nearest" });
     if (macroFlow) macroFlow.options = options;
+  }
+
+  // Pindah pilihan langkah List tanpa menggambar ulang opsinya.
+  function movePromptSelection(idx) {
+    var options = (macroFlow && macroFlow.options) || [];
+    if (!options.length) return;
+    promptSelected = Math.max(0, Math.min(idx, options.length - 1));
+    var selEl = null;
+    Array.prototype.forEach.call(
+      promptBodyEl.querySelectorAll(".macro-option"), function (row) {
+        var isSel = Number(row.getAttribute("data-idx")) === promptSelected;
+        row.classList.toggle("sel", isSel);
+        if (isSel) selEl = row;
+      });
+    if (selEl) selEl.scrollIntoView({ block: "nearest" });
   }
 
   function chooseListOption(idx) {
@@ -731,12 +774,12 @@ note.textContent = t("openPromptNote");
         var options = macroFlow.options || [];
         if (ev.key === "ArrowDown") {
           ev.preventDefault();
-          promptSelected = Math.min(promptSelected + 1, options.length - 1);
-          renderListPrompt(options);
+          keyboardNav = true;
+          movePromptSelection(promptSelected + 1);
         } else if (ev.key === "ArrowUp") {
           ev.preventDefault();
-          promptSelected = Math.max(promptSelected - 1, 0);
-          renderListPrompt(options);
+          keyboardNav = true;
+          movePromptSelection(promptSelected - 1);
         } else if (ev.key === "Enter") {
           ev.preventDefault();
           chooseListOption(promptSelected);
@@ -755,27 +798,29 @@ note.textContent = t("openPromptNote");
       invoke("hide_panel").catch(function () {});
     } else if (ev.key === "ArrowDown") {
       ev.preventDefault();
-      selectEntry(Math.min(selected + 1, entries.length - 1));
-      render();
+      keyboardNav = true;
+      moveSelection(selected + 1);
     } else if (ev.key === "ArrowUp") {
       ev.preventDefault();
-      selectEntry(Math.max(selected - 1, 0));
-      render();
+      keyboardNav = true;
+      moveSelection(selected - 1);
     } else if (ev.key === "ArrowRight") {
       var rightEntry = entries[selected];
       if (rightEntry && rightEntry.type === "branch") {
         ev.preventDefault();
         if (!rightEntry.open) {
+          keyboardNav = true;
           toggleBranch(rightEntry.branch.key);
         } else if (rightEntry.branch.children.length) {
-          selectEntry(Math.min(selected + 1, entries.length - 1));
-          render();
+          keyboardNav = true;
+          moveSelection(selected + 1);
         }
       }
     } else if (ev.key === "ArrowLeft") {
       var leftEntry = entries[selected];
       if (leftEntry && leftEntry.type === "branch" && leftEntry.open) {
         ev.preventDefault();
+        keyboardNav = true;
         toggleBranch(leftEntry.branch.key);
       } else if (leftEntry && leftEntry.branchKey) {
         // Naik ke baris cabang induknya.
@@ -783,8 +828,8 @@ note.textContent = t("openPromptNote");
           if (entries[bi].type === "branch" &&
               entries[bi].branch.key === leftEntry.branchKey) {
             ev.preventDefault();
-            selectEntry(bi);
-            render();
+            keyboardNav = true;
+            moveSelection(bi);
             break;
           }
         }
@@ -795,6 +840,7 @@ note.textContent = t("openPromptNote");
       if (enterEntry && enterEntry.type === "loadmore") {
         loadMoreHistory();
       } else if (enterEntry && enterEntry.type === "branch") {
+        keyboardNav = true;
         toggleBranch(enterEntry.branch.key);
       } else {
         pasteSelected();
@@ -817,8 +863,8 @@ note.textContent = t("openPromptNote");
         seen++;
         if (seen === want) {
           ev.preventDefault();
-          selectEntry(di);
-          render();
+          keyboardNav = true;
+          moveSelection(di);
           pasteSelected();
           break;
         }

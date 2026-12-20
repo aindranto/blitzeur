@@ -43,6 +43,8 @@
   var histEnabledEl = document.getElementById("hist-enabled");
   var languageEl = document.getElementById("language");
   var languageStatusEl = document.getElementById("language-status");
+  var themeEl = document.getElementById("theme");
+  var themeStatusEl = document.getElementById("theme-status");
   var histPauseSettingsBtn = document.getElementById("hist-pause-settings");
   var histStateEl = document.getElementById("hist-state");
   var settingsStatusEl = document.getElementById("settings-status");
@@ -568,7 +570,9 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
   function applySettings(s) {
     settings = s;
     window.BZ.setLanguage(s && s.language);
+    window.BZ.setTheme(s && s.theme);
     if (languageEl) languageEl.value = window.BZ.language();
+    if (themeEl) themeEl.value = window.BZ.theme();
     renderFolders();
     renderMacroMenu();
     renderHistList();
@@ -645,6 +649,22 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
         .catch(function (e) {
           languageEl.value = window.BZ.language();
           setStatusEl(languageStatusEl, String(e), true);
+        });
+    });
+  }
+
+  if (themeEl) {
+    themeEl.addEventListener("change", function () {
+      // Terapkan seketika supaya terasa langsung, lalu simpan.
+      window.BZ.setTheme(themeEl.value);
+      invoke("set_theme", { theme: themeEl.value })
+        .then(function (s) {
+          applySettings(s);
+          setStatusEl(themeStatusEl, t("themeSaved"));
+        })
+        .catch(function (e) {
+          themeEl.value = window.BZ.theme();
+          setStatusEl(themeStatusEl, String(e), true);
         });
     });
   }

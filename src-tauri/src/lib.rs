@@ -80,6 +80,8 @@ pub struct Settings {
     pub history_paused: bool,
     /// Bahasa antarmuka: "id" atau "en".
     pub language: String,
+    /// Tema antarmuka: "dark", "light", atau "system".
+    pub theme: String,
     /// Key cabang tree yang tertutup ("folder:3", "none",
     /// "pinned", "history"). Berbagi antara panel dan jendela
     /// utama supaya keadaan buka-tutupnya sama di dua tempat.
@@ -99,6 +101,7 @@ impl Default for Settings {
             history_enabled: true,
             history_paused: false,
             language: "id".to_string(),
+            theme: "dark".to_string(),
             tree_closed: Vec::new(),
         }
     }
@@ -124,6 +127,15 @@ fn clamp_panel_list_width(width: f64) -> f64 {
         width.clamp(220.0, 900.0)
     } else {
         340.0
+    }
+}
+
+/// Tema yang sah; nilai lain atau kosong jadi gelap, bawaan lama.
+fn normalize_theme(value: Option<&str>) -> String {
+    match value {
+        Some("light") => "light".to_string(),
+        Some("system") => "system".to_string(),
+        _ => "dark".to_string(),
     }
 }
 
@@ -170,6 +182,7 @@ fn load_settings(database: &db::Db) -> Settings {
         history_enabled: db::get_setting(database, "history_enabled").as_deref() != Some("0"),
         history_paused: db::get_setting(database, "history_paused").as_deref() == Some("1"),
         language: language.as_setting().to_string(),
+        theme: normalize_theme(db::get_setting(database, "theme").as_deref()),
         tree_closed: parse_tree_closed(
             db::get_setting(database, "tree_closed").as_deref().unwrap_or(""),
         ),
@@ -917,6 +930,16 @@ fn set_language(app: AppHandle, state: tauri::State<'_, AppState>, language: Str
     load_settings(&db)
 }
 
+/// Ganti tema antarmuka. Tersimpan; jendela utama menerapkan hasil
+/// perintah ini langsung, panel membaca setting saat tampil.
+#[tauri::command]
+fn set_theme(state: tauri::State<'_, AppState>, theme: String) -> Settings {
+    let theme = normalize_theme(Some(&theme));
+    let db = lock_db(&state);
+    let _ = db::set_setting(&db, "theme", &theme);
+    load_settings(&db)
+}
+
 fn try_register(app: &AppHandle, shortcut: Shortcut) -> Result<(), String> {
     app.global_shortcut()
         .register(shortcut)
@@ -1601,6 +1624,7 @@ pub fn run() {
             set_history_enabled,
             set_history_paused,
             set_language,
+            set_theme,
             list_history,
             get_history_preview,
             paste_history,
@@ -1783,6 +1807,7 @@ mod tests {
         assert!(settings.history_enabled);
         assert!(!settings.history_paused);
         assert_eq!(settings.language, "id");
+        assert_eq!(settings.theme, "dark");
 
         db::set_setting(&database, "panel_width", "900").expect("lebar panel");
         db::set_setting(&database, "panel_height", "100").expect("tinggi panel");
@@ -1793,6 +1818,7 @@ mod tests {
         db::set_setting(&database, "history_enabled", "0").expect("riwayat mati");
         db::set_setting(&database, "history_paused", "1").expect("riwayat jeda");
         db::set_setting(&database, "language", "en").expect("bahasa");
+        db::set_setting(&database, "theme", "system").expect("tema");
 
         let settings = load_settings(&database);
         assert_eq!(settings.panel_width, 900.0);
@@ -1807,6 +1833,11 @@ mod tests {
         assert!(!settings.history_enabled);
         assert!(settings.history_paused);
         assert_eq!(settings.language, "en");
+        assert_eq!(settings.theme, "system");
+        // Nilai tema rusak kembali ke gelap.
+        assert_eq!(normalize_theme(Some("ungu")), "dark");
+        assert_eq!(normalize_theme(None), "dark");
+        assert_eq!(normalize_theme(Some("light")), "light");
     }
 
     #[test]
