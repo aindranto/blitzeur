@@ -1,0 +1,33 @@
+name: Build Blitzeur
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - name: Restore icon PNG from base64 text
+        run: python -c "import base64,pathlib; p=pathlib.Path('src-tauri/icons/icon.png'); p.write_bytes(base64.b64decode(pathlib.Path('src-tauri/icons/icon.png.b64').read_text()))"
+      - name: Generate icons from source PNG
+        run: npx tauri icon src-tauri/icons/icon.png
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Build NSIS installer
+        run: npx tauri build --bundles nsis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blitzeur-windows
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/blitzeur.exe
+          if-no-files-found: error
