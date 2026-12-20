@@ -135,6 +135,8 @@ Teknologi: Tauri 2 dengan WebView2, inti Rust, SQLite dengan WAL dan pencarian F
 
 ## Versi
 
+0.5.1: perbaikan daftar templat dan riwayat jendela utama yang gagal digambar karena nama variabel bertabrakan dengan fungsi bahasa.
+
 0.5.0: penandaan teks sensitif dihapus total, daftar riwayat tampil 20 dulu dengan tombol Muat lebih banyak (disematkan di luar hitungan), dan antarmuka dua bahasa Indonesia/English termasuk nama hari/bulan makro.
 
 0.4.2: penandaan teks sensitif dihapus total. Daftar dan pratinjau riwayat menampilkan isi apa adanya, tautan panjang tidak lagi salah ditandai. Kendali keamanan ada di pengguna: jeda atau matikan pencatatan, dan hapus riwayat.
@@ -288,6 +290,8 @@ The result is an NSIS installer in `src-tauri/target/release/bundle/nsis/` and a
 Technology: Tauri 2 with WebView2, a Rust core, SQLite with WAL and FTS5 search. The interface is plain HTML/CSS/JS without a framework.
 
 ## Versions
+
+0.5.1: fixed the main-window template and history lists failing to render because a variable name collided with the language function.
 
 0.5.0: sensitive-text marking removed completely, the history list shows 20 first with a Load more button (pinned outside the count), and a bilingual Indonesian/English interface including macro day/month names.
 

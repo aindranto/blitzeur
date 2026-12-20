@@ -147,20 +147,20 @@
     btn.className = "item-row" + (treeChild ? " tree-child" : "") +
       (item.id === editingId ? " sel" : "");
 
-    var t = document.createElement("span");
-    t.className = "t";
-    if (treeChild) t.appendChild(window.BZ.icon("doc"));
+    var head = document.createElement("span");
+    head.className = "t";
+    if (treeChild) head.appendChild(window.BZ.icon("doc"));
     var name = document.createElement("span");
     name.className = "hist-name";
     name.textContent = item.name;
-    t.appendChild(name);
+    head.appendChild(name);
     if (item.pinned) {
       var pin = document.createElement("span");
       pin.className = "pin";
       pin.textContent = t("pinnedTag");
-      t.appendChild(pin);
+      head.appendChild(pin);
     }
-    btn.appendChild(t);
+    btn.appendChild(head);
 
     var p = document.createElement("span");
     p.className = "p";
@@ -692,19 +692,19 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
       btn.type = "button";
       btn.className = "item-row" + (hist.id === selectedHistId ? " sel" : "");
 
-      var t = document.createElement("span");
-      t.className = "t";
+      var head = document.createElement("span");
+      head.className = "t";
       var name = document.createElement("span");
       name.className = "hist-name";
       name.textContent = window.BZ.historyLabel(hist);
-      t.appendChild(name);
+      head.appendChild(name);
       if (hist.pinned) {
         var pin = document.createElement("span");
         pin.className = "pin";
         pin.textContent = t("pinnedTag");
-        t.appendChild(pin);
+        head.appendChild(pin);
       }
-      btn.appendChild(t);
+      btn.appendChild(head);
 
       var m = document.createElement("span");
       m.className = "m";
