@@ -1,0 +1,14 @@
+{
+  "description": "Blitzeur - templat teks cepat untuk Windows. Ctrl+U, pilih, Enter, teks masuk.",
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  },
+  "name": "blitzeur",
+  "private": true,
+  "scripts": {
+    "build": "tauri build",
+    "dev": "tauri dev",
+    "tauri": "tauri"
+  },
+  "version": "0.1.0"
+}

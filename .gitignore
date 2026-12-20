@@ -1,0 +1,11 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+# Ikon hasil generate CI (npx tauri icon), sumbernya icon.png saja
+src-tauri/icons/*
+!src-tauri/icons/icon.png
+*.db
+*.db-wal
+*.db-shm
+.DS_Store

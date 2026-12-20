@@ -1,0 +1,62 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'"
+    },
+    "windows": [
+      {
+        "center": true,
+        "height": 680,
+        "label": "main",
+        "minHeight": 520,
+        "minWidth": 760,
+        "title": "Blitzeur",
+        "url": "index.html",
+        "visible": false,
+        "width": 1020
+      },
+      {
+        "alwaysOnTop": true,
+        "decorations": false,
+        "focus": true,
+        "height": 520,
+        "label": "panel",
+        "resizable": false,
+        "skipTaskbar": true,
+        "title": "Blitzeur Panel",
+        "url": "panel.html",
+        "visible": false,
+        "width": 470
+      }
+    ],
+    "withGlobalTauri": false
+  },
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "bundle": {
+    "active": true,
+    "category": "Utility",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "longDescription": "Blitzeur menyimpan templat teks yang sering dipakai dan menempelkannya ke aplikasi yang sedang aktif lewat panel cepat Ctrl+U.",
+    "shortDescription": "Templat teks cepat: Ctrl+U, pilih, Enter, teks masuk.",
+    "targets": [
+      "nsis"
+    ],
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico"
+      }
+    }
+  },
+  "identifier": "id.blitzeur.desktop",
+  "productName": "Blitzeur",
+  "version": "0.1.0"
+}

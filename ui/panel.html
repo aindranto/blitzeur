@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blitzeur Panel</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="panel-body">
+  <div class="panel" role="dialog" aria-label="Pilih templat teks">
+    <div class="panel-search">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9aa3b5" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path></svg>
+      <input id="q" type="text" placeholder="cari templat..." autocomplete="off" spellcheck="false">
+      <span class="key">Esc</span>
+    </div>
+    <div id="message" class="panel-message" role="alert"></div>
+    <div id="list" class="panel-list"></div>
+    <div id="preview" class="panel-preview"></div>
+    <div class="panel-foot">
+      <span><b>1..9</b> pilih</span>
+      <span><b>Enter</b> tempel</span>
+      <span><b>Ctrl+C</b> salin</span>
+      <span class="spacer"></span>
+      <button id="manage" type="button">Kelola</button>
+    </div>
+  </div>
+  <script src="bridge.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>

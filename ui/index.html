@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blitzeur</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="main-layout">
+    <aside class="sidebar">
+      <h1>Blitzeur</h1>
+      <p class="sub">Templat teks cepat. Tekan Ctrl+U di aplikasi mana pun, pilih, Enter.</p>
+      <h2>Folder</h2>
+      <div id="folders"></div>
+      <div class="folder-tools">
+        <input id="new-folder" type="text" placeholder="Folder baru" autocomplete="off">
+        <button id="add-folder" type="button">Tambah</button>
+      </div>
+      <div class="folder-tools">
+        <button id="rename-folder" type="button" class="ghost">Ganti nama</button>
+        <button id="delete-folder" type="button" class="ghost">Hapus folder</button>
+      </div>
+      <p class="hint">
+        Ctrl+U membuka panel cepat.<br>
+        Ctrl+O menempel ulang templat terakhir.<br>
+        Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.
+      </p>
+    </aside>
+
+    <section class="item-col">
+      <div class="toolbar">
+        <input id="search" type="text" placeholder="Cari templat..." autocomplete="off" spellcheck="false">
+        <button id="new-item" type="button" class="primary">Templat baru</button>
+      </div>
+      <div id="items" class="item-list"></div>
+    </section>
+
+    <section class="editor">
+      <h2 id="editor-title">Templat baru</h2>
+      <label for="f-name">Nama</label>
+      <input id="f-name" type="text" placeholder="Contoh: salam pembuka" autocomplete="off">
+      <label for="f-folder">Folder</label>
+      <select id="f-folder"></select>
+      <label for="f-body">Isi teks</label>
+      <textarea id="f-body" placeholder="Teks yang akan ditempel..."></textarea>
+      <label class="check">
+        <input id="f-pinned" type="checkbox">
+        Sematkan di atas panel
+      </label>
+      <div class="actions">
+        <button id="save" type="button" class="primary">Simpan</button>
+        <button id="copy" type="button">Salin isi</button>
+        <span class="spacer"></span>
+        <button id="delete" type="button" class="danger">Hapus</button>
+      </div>
+      <p id="status" class="status"></p>
+    </section>
+  </div>
+  <script src="bridge.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>
