@@ -199,7 +199,7 @@ mod win {
     /// None kalau pemilik tidak diketahui atau tidak bisa diperiksa;
     /// pencatat riwayat tetap jalan tanpa nama sumber.
     pub fn clipboard_owner_app() -> Option<String> {
-        let owner = unsafe { GetClipboardOwner() };
+        let owner = unsafe { GetClipboardOwner() }.ok()?;
         if owner.0.is_null() {
             return None;
         }

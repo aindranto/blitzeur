@@ -455,14 +455,24 @@
   // supaya ukuran bawaan saat panel dibuka tidak menimpa yang tersimpan.
   var resizeSaveUntil = 0;
   var sizeSaveTimer = null;
+  var resizeDir = null;
   Array.prototype.forEach.call(document.querySelectorAll(".rz"), function (handle) {
     handle.addEventListener("mousedown", function (ev) {
       ev.preventDefault();
       resizeSaveUntil = Date.now() + 2000;
-      invoke("start_resize", { direction: handle.getAttribute("data-dir") })
-        .catch(function (e) { showMessage(String(e)); });
+      resizeDir = handle.getAttribute("data-dir");
     });
   });
+  window.addEventListener("mousemove", function (ev) {
+    if (!resizeDir) return;
+    resizeSaveUntil = Date.now() + 2000;
+    invoke("start_resize", {
+      direction: resizeDir,
+      dx: ev.movementX || 0,
+      dy: ev.movementY || 0
+    }).catch(function () {});
+  });
+  window.addEventListener("mouseup", function () { resizeDir = null; });
   window.addEventListener("resize", function () {
     if (Date.now() > resizeSaveUntil) return;
     // Seretan panjang: tiap resize memperpanjang jendelanya.

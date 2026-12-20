@@ -18,8 +18,7 @@ use serde::Serialize;
 use tauri::{
     menu::{MenuBuilder, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    window::ResizeDirection,
-    AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewWindow, WindowEvent,
+    AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
@@ -502,24 +501,50 @@ fn open_main(app: AppHandle) {
     show_main(&app);
 }
 
-/// Seret tepi/sudut panel untuk mengubah ukurannya. Dipanggil UI
-/// dari pegangan seret panel tanpa bingkai.
+/// Seret tepi/sudut panel untuk mengubah ukurannya. UI mengirim
+/// gerakan mouse bertahap (dx, dy dalam piksel logis) dari pegangan
+/// seret panel tanpa bingkai; ukuran minimum 420x360 dijaga di sini.
 #[tauri::command]
-fn start_resize(app: AppHandle, direction: String) {
-    let direction = match direction.as_str() {
-        "east" => ResizeDirection::East,
-        "west" => ResizeDirection::West,
-        "north" => ResizeDirection::North,
-        "south" => ResizeDirection::South,
-        "northeast" => ResizeDirection::NorthEast,
-        "northwest" => ResizeDirection::NorthWest,
-        "southeast" => ResizeDirection::SouthEast,
-        "southwest" => ResizeDirection::SouthWest,
-        _ => return,
+fn start_resize(app: AppHandle, direction: String, dx: f64, dy: f64) {
+    let Some(panel) = app.get_webview_window("panel") else {
+        return;
     };
-    if let Some(panel) = app.get_webview_window("panel") {
-        let _ = panel.start_resize_dragging(direction);
+    let scale = panel.scale_factor().unwrap_or(1.0);
+    let (Ok(size), Ok(pos)) = (panel.outer_size(), panel.outer_position()) else {
+        return;
+    };
+    let mut w = size.width as f64 / scale;
+    let mut h = size.height as f64 / scale;
+    let mut x = pos.x as f64 / scale;
+    let mut y = pos.y as f64 / scale;
+    if direction.contains("east") {
+        w += dx;
     }
+    if direction.contains("west") {
+        w -= dx;
+        x += dx;
+    }
+    if direction.contains("south") {
+        h += dy;
+    }
+    if direction.contains("north") {
+        h -= dy;
+        y += dy;
+    }
+    if w < 420.0 {
+        if direction.contains("west") {
+            x -= 420.0 - w;
+        }
+        w = 420.0;
+    }
+    if h < 360.0 {
+        if direction.contains("north") {
+            y -= 360.0 - h;
+        }
+        h = 360.0;
+    }
+    let _ = panel.set_size(LogicalSize::new(w, h));
+    let _ = panel.set_position(LogicalPosition::new(x, y));
 }
 
 /// Salin templat ke clipboard saja, tanpa menempel.
