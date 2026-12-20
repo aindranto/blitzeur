@@ -135,6 +135,8 @@ Teknologi: Tauri 2 dengan WebView2, inti Rust, SQLite dengan WAL dan pencarian F
 
 ## Versi
 
+0.7.1: pembeda cabang folder. Baris cabang di jendela utama dan panel jadi kartu dengan latar, garis tepi, dan jarak antar cabang, supaya folder sejajar tidak lagi terbaca bersarang; jumlah isi cabang di jendela utama jadi label "2 templat" yang ikut bahasa. Visual saja, tanpa perubahan data atau perilaku.
+
 0.7.0: tindak lanjut audit UI. Baris daftar tidak lagi meluber, teks sekunder dan tombol utama lolos kontras di dua tema, tombol folder tidak terpotong di jendela sempit, panel minimum lebih tinggi dengan petunjuk kaki disembunyikan di lebar sempit, hover dan indikator fokus lebih jelas, ikon pencarian mengikuti tema, badge kosong disembunyikan, skala ukuran huruf dirapikan, daftar panel dikenali pembaca layar, pesan sukses tampil sesaat dekat aksi, dan konfirmasi hapus batal sendiri sesudah beberapa detik. Hitungan pemakaian templat dihapus total, tampilannya dan pencatatannya, kolom lamanya dibersihkan dari database; urutan templat sekarang diatur di Pengaturan: Nama A-Z, Terakhir dipakai, atau Terakhir diubah.
 
 0.6.0: kontrol panel diperbaiki, panah tidak lagi menggambar ulang daftar dan hover kursor diam tidak merebut pilihan dari keyboard, klik menempel baris yang diklik. Tema Gelap, Terang, atau Ikuti sistem di Pengaturan, berlaku langsung di panel dan jendela utama.
@@ -294,6 +296,8 @@ The result is an NSIS installer in `src-tauri/target/release/bundle/nsis/` and a
 Technology: Tauri 2 with WebView2, a Rust core, SQLite with WAL and FTS5 search. The interface is plain HTML/CSS/JS without a framework.
 
 ## Versions
+
+0.7.1: folder branch distinction. Branch rows in the main window and panel are now cards with a background, border, and spacing between branches, so sibling folders no longer read as nested; the branch count in the main window is a "2 templates" label that follows the language. Visual only, no data or behaviour change.
 
 0.7.0: UI audit follow-up. List rows no longer overflow, secondary text and primary buttons pass contrast in both themes, folder buttons are not clipped in a narrow window, the minimum panel is taller with footer hints hidden at narrow widths, hover and focus indicators are clearer, the search icon follows the theme, empty badges are hidden, the font-size scale is tidied, the panel list is recognised by screen readers, success messages appear briefly near the action, and delete confirmations cancel themselves after a few seconds. Template use counts are removed entirely, display and recording alike, with the old column cleaned out of the database; template order is now set in Settings: Name A-Z, Last used, or Last modified.
 

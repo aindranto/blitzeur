@@ -294,7 +294,7 @@
         btn.appendChild(name);
         var cnt = document.createElement("span");
         cnt.className = "cnt";
-        cnt.textContent = String(branch.children.length);
+        cnt.textContent = branch.children.length + " " + t("templatesUnit");
         btn.appendChild(cnt);
         btn.addEventListener("click", function () { toggleBranch(branch.key); });
         itemsEl.appendChild(btn);

@@ -713,8 +713,21 @@ body.dragging-divider { cursor: ew-resize; user-select: none; }
 .tree-chevron.open { transform: rotate(90deg); }
 .tree-branch-name { font-weight: 600; }
 
-/* Panel */
-.panel-row.tree-branch { padding-top: 9px; padding-bottom: 9px; }
+/* Panel: cabang jadi kartu supaya folder sejajar tidak terbaca
+   bersarang. Token yang sama di dua tema. */
+.panel-row.tree-branch {
+  margin: 6px 8px 2px;
+  padding: 9px 12px;
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.panel-row.tree-branch:first-child { margin-top: 2px; }
+/* Cabang terpilih: garis aksen kiri menang atas gaya kartu. */
+.panel-row.tree-branch.sel {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
 .panel-row.tree-branch .tree-icon-folder,
 .panel-row.tree-branch .tree-icon-history { color: var(--accent); }
 .panel-row.tree-child {
@@ -747,13 +760,15 @@ body.dragging-divider { cursor: ew-resize; user-select: none; }
   gap: 8px;
   width: 100%;
   text-align: left;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--r-sm);
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  margin-top: 6px;
   padding: 8px 11px;
   font-size: var(--fs-md);
 }
-.tree-branch-row:hover { border-color: var(--line); }
+.tree-branch-row:first-child { margin-top: 0; }
+.tree-branch-row:hover { border-color: var(--accent); }
 .tree-branch-row .tree-icon-folder { color: var(--accent); }
 .tree-branch-row .tree-branch-name {
   flex: 1;
@@ -762,7 +777,16 @@ body.dragging-divider { cursor: ew-resize; user-select: none; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.tree-branch-row .cnt { color: var(--faint); font-size: var(--fs-xs); }
+.tree-branch-row .cnt {
+  flex: none;
+  color: var(--muted);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
 .item-row.tree-child {
   position: relative;
   width: calc(100% - 24px);
