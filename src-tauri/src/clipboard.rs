@@ -19,6 +19,7 @@ use tauri::Manager;
 
 #[cfg(windows)]
 use crate::{db, lock_db, paste, AppState};
+use crate::i18n::tr;
 
 // ---------- DIB: baca header ----------
 
@@ -336,7 +337,6 @@ mod watcher {
 
     use tauri::AppHandle;
 
-    use crate::i18n::tr;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows::Win32::Graphics::Gdi::HBRUSH;
