@@ -22,14 +22,15 @@
         "focus": true,
         "height": 560,
         "label": "panel",
-        "minHeight": 360,
+        "minHeight": 440,
         "minWidth": 420,
         "resizable": true,
         "skipTaskbar": true,
         "title": "Blitzeur Panel",
         "url": "panel.html",
         "visible": false,
-        "width": 860
+        "width": 860,
+        "backgroundColor": "#12141a"
       }
     ],
     "withGlobalTauri": false
@@ -60,5 +61,5 @@
   },
   "identifier": "id.blitzeur.desktop",
   "productName": "Blitzeur",
-  "version": "0.6.0"
+  "version": "0.7.0"
 }

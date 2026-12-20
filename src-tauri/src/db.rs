@@ -3,8 +3,9 @@
 //! Skema disederhanakan dari rancangan: folder, item, meta, setting.
 //! Kolom kind/body_format/abbreviation/hotkey disiapkan untuk fase
 //! berikutnya, tapi v0.1 hanya memakai item teks biasa. v0.2 menambah
-//! tabel history (riwayat clipboard teks dan gambar) secara aditif;
-//! schema_version naik ke 2 tanpa menghapus data lama.
+//! tabel history (riwayat clipboard teks dan gambar) secara aditif.
+//! v0.7 menghapus hitungan pemakaian templat: kolom lama dibersihkan
+//! lewat migrasi, schema_version naik ke 3, data templat utuh.
 //!
 //! FTS5 memakai tabel external content dengan trigger sinkron. Kalau
 //! pembuatan tabel FTS5 gagal (SQLite tanpa FTS5), pencarian jatuh ke
@@ -39,8 +40,54 @@ pub struct Item {
     pub name: String,
     pub body: String,
     pub pinned: bool,
-    pub use_count: i64,
     pub last_used_at: Option<i64>,
+}
+
+/// Urutan templat di dalam cabang dan hasil pencarian. Cabang
+/// Disematkan selalu di atas; mode ini mengurutkan isi tiap cabang.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemplateOrder {
+    Name,
+    LastUsed,
+    LastUpdated,
+}
+
+impl TemplateOrder {
+    /// Nilai setting yang sah; nilai lain atau kosong jadi nama A-Z,
+    /// bawaan sejak hitungan pemakaian dihapus.
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value {
+            Some("last_used") => TemplateOrder::LastUsed,
+            Some("last_updated") => TemplateOrder::LastUpdated,
+            _ => TemplateOrder::Name,
+        }
+    }
+
+    pub fn as_setting(self) -> &'static str {
+        match self {
+            TemplateOrder::Name => "name",
+            TemplateOrder::LastUsed => "last_used",
+            TemplateOrder::LastUpdated => "last_updated",
+        }
+    }
+
+    fn order_by(self) -> &'static str {
+        match self {
+            TemplateOrder::Name => {
+                "ORDER BY i.pinned DESC, i.name COLLATE NOCASE ASC, i.id ASC"
+            }
+            // Yang belum pernah dipakai (last_used_at kosong) di
+            // bawah, urut nama di antara sesamanya.
+            TemplateOrder::LastUsed => {
+                "ORDER BY i.pinned DESC, (i.last_used_at IS NULL) ASC, \
+                 i.last_used_at DESC, i.name COLLATE NOCASE ASC, i.id ASC"
+            }
+            TemplateOrder::LastUpdated => {
+                "ORDER BY i.pinned DESC, i.updated_at DESC, \
+                 i.name COLLATE NOCASE ASC, i.id ASC"
+            }
+        }
+    }
 }
 
 pub fn now_epoch() -> i64 {
@@ -87,14 +134,16 @@ pub fn init(conn: &Connection) -> Result<(bool, bool), String> {
            abbreviation TEXT UNIQUE,
            hotkey TEXT,
            pinned INTEGER NOT NULL DEFAULT 0,
-           use_count INTEGER NOT NULL DEFAULT 0,
            last_used_at INTEGER,
            created_at INTEGER NOT NULL,
            updated_at INTEGER NOT NULL,
            deleted_at INTEGER
          );
          CREATE INDEX IF NOT EXISTS idx_item_folder ON item(folder_id, name);
-         CREATE INDEX IF NOT EXISTS idx_item_used ON item(pinned DESC, use_count DESC, last_used_at DESC);
+         CREATE INDEX IF NOT EXISTS idx_item_last_used
+           ON item(pinned DESC, last_used_at DESC);
+         CREATE INDEX IF NOT EXISTS idx_item_updated
+           ON item(pinned DESC, updated_at DESC);
          CREATE TABLE IF NOT EXISTS setting (
            key TEXT PRIMARY KEY,
            value TEXT
@@ -115,15 +164,55 @@ pub fn init(conn: &Connection) -> Result<(bool, bool), String> {
            ON history(kind, created_at DESC, id DESC);
          CREATE INDEX IF NOT EXISTS idx_history_pinned_created
            ON history(pinned DESC, created_at DESC, id DESC);
-         INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', '2');
-         UPDATE meta SET value = '2'
-           WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 2;",
+         INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', '3');
+         UPDATE meta SET value = '3'
+           WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 3;",
     )
     .map_err(|e| e.to_string())?;
 
+    migrate_drop_use_count(conn)?;
     let fts = init_fts(conn);
     let first_run = seed_if_needed(conn)?;
     Ok((fts, first_run))
+}
+
+/// Migrasi v0.7: hapus kolom hitungan pemakaian dari database lama.
+/// Idempoten: database baru tidak punya kolomnya dan langkah ini
+/// tidak melakukan apa-apa selain membuang index lama. Index lama
+/// harus dibuang dulu, karena SQLite menolak menghapus kolom yang
+/// masih dipakai index. DROP COLUMN butuh SQLite 3.35 ke atas;
+/// SQLite terbundel jauh lebih baru. Di SQLite yang lebih tua
+/// kolomnya dibiarkan, tidak lagi dibaca atau ditulis, supaya
+/// aplikasi tetap jalan dan data templat utuh.
+fn migrate_drop_use_count(conn: &Connection) -> Result<(), String> {
+    conn.execute("DROP INDEX IF EXISTS idx_item_used", [])
+        .map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(item)")
+        .map_err(|e| e.to_string())?;
+    let columns = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| e.to_string())?;
+    let mut has_column = false;
+    for column in columns {
+        if column.map_err(|e| e.to_string())? == "use_count" {
+            has_column = true;
+        }
+    }
+    if !has_column {
+        return Ok(());
+    }
+    let version: String = conn
+        .query_row("SELECT sqlite_version()", [], |row| row.get(0))
+        .map_err(|e| e.to_string())?;
+    let mut parts = version.split('.').map(|part| part.parse::<i64>().unwrap_or(0));
+    let major = parts.next().unwrap_or(0);
+    let minor = parts.next().unwrap_or(0);
+    if major > 3 || (major == 3 && minor >= 35) {
+        conn.execute("ALTER TABLE item DROP COLUMN use_count", [])
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn init_fts(conn: &Connection) -> bool {
@@ -253,9 +342,7 @@ fn seed_if_needed(conn: &Connection) -> Result<bool, String> {
     Ok(true)
 }
 
-const ITEM_COLS: &str = "i.id, i.folder_id, f.name, i.name, i.body, i.pinned, i.use_count, i.last_used_at";
-const ITEM_ORDER: &str =
-    "ORDER BY i.pinned DESC, i.use_count DESC, i.last_used_at DESC, i.name COLLATE NOCASE ASC";
+const ITEM_COLS: &str = "i.id, i.folder_id, f.name, i.name, i.body, i.pinned, i.last_used_at";
 
 fn row_to_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
     Ok(Item {
@@ -265,8 +352,7 @@ fn row_to_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
         name: row.get(3)?,
         body: row.get(4)?,
         pinned: row.get::<_, i64>(5)? != 0,
-        use_count: row.get(6)?,
-        last_used_at: row.get(7)?,
+        last_used_at: row.get(6)?,
     })
 }
 
@@ -286,7 +372,12 @@ pub fn fts_query(raw: &str) -> Option<String> {
     }
 }
 
-pub fn list_items(db: &Db, query: Option<&str>) -> Result<Vec<Item>, String> {
+pub fn list_items(
+    db: &Db,
+    query: Option<&str>,
+    order: TemplateOrder,
+) -> Result<Vec<Item>, String> {
+    let item_order = order.order_by();
     let q = query.map(str::trim).filter(|s| !s.is_empty());
     let mut items = Vec::new();
     if let Some(raw) = q {
@@ -297,7 +388,7 @@ pub fn list_items(db: &Db, query: Option<&str>) -> Result<Vec<Item>, String> {
                      JOIN item i ON i.id = item_fts.rowid
                      LEFT JOIN folder f ON f.id = i.folder_id
                      WHERE item_fts MATCH ?1 AND i.deleted_at IS NULL
-                     {ITEM_ORDER} LIMIT 200"
+                     {item_order} LIMIT 200"
                 );
                 let mut stmt = db.conn.prepare(&sql).map_err(|e| e.to_string())?;
                 let rows = stmt
@@ -315,7 +406,7 @@ pub fn list_items(db: &Db, query: Option<&str>) -> Result<Vec<Item>, String> {
             "SELECT {ITEM_COLS} FROM item i
              LEFT JOIN folder f ON f.id = i.folder_id
              WHERE i.deleted_at IS NULL AND (i.name LIKE ?1 OR i.body LIKE ?1)
-             {ITEM_ORDER} LIMIT 200"
+             {item_order} LIMIT 200"
         );
         let mut stmt = db.conn.prepare(&sql).map_err(|e| e.to_string())?;
         let rows = stmt
@@ -331,7 +422,7 @@ pub fn list_items(db: &Db, query: Option<&str>) -> Result<Vec<Item>, String> {
         "SELECT {ITEM_COLS} FROM item i
          LEFT JOIN folder f ON f.id = i.folder_id
          WHERE i.deleted_at IS NULL
-         {ITEM_ORDER} LIMIT 500"
+         {item_order} LIMIT 500"
     );
     let mut stmt = db.conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
@@ -490,10 +581,13 @@ pub fn get_item(db: &Db, id: i64) -> Result<Option<Item>, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Catat waktu terakhir dipakai. Hitungan pemakaian tidak lagi
+/// dicatat; waktu ini jadi pilihan urutan dan penanda item
+/// terakhir untuk Ctrl+O.
 pub fn mark_used(db: &Db, id: i64) -> Result<(), String> {
     db.conn
         .execute(
-            "UPDATE item SET use_count = use_count + 1, last_used_at = ?1 WHERE id = ?2",
+            "UPDATE item SET last_used_at = ?1 WHERE id = ?2",
             params![now_epoch(), id],
         )
         .map_err(|e| e.to_string())?;
@@ -913,29 +1007,123 @@ mod tests {
     fn seed_only_once() {
         let db = test_db();
         let folders_before = list_folders(&db).expect("folders").len();
-        let items_before = list_items(&db, None).expect("items").len();
+        let items_before = list_items(&db, None, TemplateOrder::Name).expect("items").len();
         assert!(folders_before >= 3);
         assert!(items_before >= 3);
         // Init kedua tidak menanam seed lagi.
         let (_, first_again) = init(&db.conn).expect("init ulang");
         assert!(!first_again);
         assert_eq!(list_folders(&db).expect("folders").len(), folders_before);
-        assert_eq!(list_items(&db, None).expect("items").len(), items_before);
+        assert_eq!(list_items(&db, None, TemplateOrder::Name).expect("items").len(), items_before);
     }
 
     #[test]
-    fn ordering_pinned_then_use_count() {
+    fn ordering_three_modes_pinned_first() {
         let db = test_db();
-        let a = save_item(&db, None, None, "Uji A", "isi a", false).expect("a");
-        let b = save_item(&db, None, None, "Uji B", "isi b", false).expect("b");
-        let c = save_item(&db, None, None, "Uji C", "isi c", true).expect("c");
-        mark_used(&db, a).expect("pakai a");
-        mark_used(&db, a).expect("pakai a lagi");
-        mark_used(&db, b).expect("pakai b");
-        let items = list_items(&db, Some("Uji")).expect("cari uji");
-        let ids: Vec<i64> = items.iter().map(|i| i.id).collect();
-        // Disematkan dulu (C), lalu use_count terbesar (A=2, B=1).
-        assert_eq!(ids, vec![c, a, b]);
+        let beta = save_item(&db, None, None, "Urut beta", "isi beta", false).expect("beta");
+        let alpha = save_item(&db, None, None, "Urut Alpha", "isi alpha", false).expect("alpha");
+        let gamma = save_item(&db, None, None, "Urut gamma", "isi gamma", true).expect("gamma");
+        let delta = save_item(&db, None, None, "Urut delta", "isi delta", false).expect("delta");
+        // Waktu dibuat tetap supaya urutan bisa ditebak persis.
+        for (id, last_used, updated) in [
+            (beta, Some(300), 100),
+            (alpha, Some(200), 400),
+            (gamma, None, 50),
+            (delta, None, 300),
+        ] {
+            db.conn
+                .execute(
+                    "UPDATE item SET last_used_at = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![last_used, updated, id],
+                )
+                .expect("atur waktu");
+        }
+        let ids = |order: TemplateOrder| -> Vec<i64> {
+            list_items(&db, Some("Urut"), order)
+                .expect("cari urut")
+                .iter()
+                .map(|i| i.id)
+                .collect()
+        };
+        // Nama A-Z tidak peka huruf besar kecil; disematkan tetap di atas.
+        assert_eq!(ids(TemplateOrder::Name), vec![gamma, alpha, beta, delta]);
+        // Terakhir dipakai: terbaru dulu, yang belum pernah dipakai
+        // di bawah urut nama.
+        assert_eq!(ids(TemplateOrder::LastUsed), vec![gamma, beta, alpha, delta]);
+        // Terakhir diubah: terbaru dulu lalu nama.
+        assert_eq!(ids(TemplateOrder::LastUpdated), vec![gamma, alpha, delta, beta]);
+        // Nilai setting rusak kembali ke nama.
+        assert_eq!(TemplateOrder::from_setting(Some("acak")), TemplateOrder::Name);
+        assert_eq!(TemplateOrder::from_setting(None), TemplateOrder::Name);
+        assert_eq!(
+            TemplateOrder::from_setting(Some("last_used")),
+            TemplateOrder::LastUsed
+        );
+        assert_eq!(TemplateOrder::LastUpdated.as_setting(), "last_updated");
+    }
+
+    #[test]
+    fn migration_drops_use_count_keeps_items() {
+        // Database lama: skema item sebelum v0.7, lengkap dengan
+        // kolom hitungan dan index lamanya.
+        let conn = Connection::open_in_memory().expect("in-memory db");
+        conn.execute_batch(
+            "CREATE TABLE item (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               folder_id INTEGER,
+               name TEXT NOT NULL,
+               kind TEXT NOT NULL DEFAULT 'text',
+               body TEXT NOT NULL DEFAULT '',
+               body_format TEXT NOT NULL DEFAULT 'plain',
+               abbreviation TEXT UNIQUE,
+               hotkey TEXT,
+               pinned INTEGER NOT NULL DEFAULT 0,
+               use_count INTEGER NOT NULL DEFAULT 0,
+               last_used_at INTEGER,
+               created_at INTEGER NOT NULL,
+               updated_at INTEGER NOT NULL,
+               deleted_at INTEGER
+             );
+             CREATE INDEX idx_item_used
+               ON item(pinned DESC, use_count DESC, last_used_at DESC);
+             INSERT INTO item(name, body, pinned, use_count, last_used_at,
+                              created_at, updated_at)
+               VALUES ('Templat lama', 'isi yang harus utuh', 1, 42, 123, 100, 100);",
+        )
+        .expect("skema lama");
+        let (fts, _) = init(&conn).expect("init migrasi");
+        let db = Db { conn, fts };
+        // Kolom dan index lama hilang, data templat utuh.
+        let mut stmt = db.conn.prepare("PRAGMA table_info(item)").expect("pragma");
+        let columns: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .expect("kolom")
+            .map(|c| c.expect("nama kolom"))
+            .collect();
+        assert!(!columns.iter().any(|c| c == "use_count"), "{columns:?}");
+        let index_count: i64 = db
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                  WHERE type = 'index' AND name = 'idx_item_used'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("cek index");
+        assert_eq!(index_count, 0);
+        let items = list_items(&db, None, TemplateOrder::Name).expect("daftar");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "Templat lama");
+        assert_eq!(items[0].body, "isi yang harus utuh");
+        assert!(items[0].pinned);
+        assert_eq!(items[0].last_used_at, Some(123));
+        // Idempoten: init kedua di database yang sudah bermigrasi
+        // tidak gagal dan tidak mengubah data.
+        init(&db.conn).expect("init ulang");
+        assert_eq!(
+            list_items(&db, None, TemplateOrder::Name).expect("daftar lagi").len(),
+            1
+        );
     }
 
     #[test]
@@ -943,10 +1131,10 @@ mod tests {
         let db = test_db();
         save_item(&db, None, None, "Judul biasa", "kata kunci langka zqxw", false)
             .expect("simpan");
-        let hits = list_items(&db, Some("zqxw")).expect("cari");
+        let hits = list_items(&db, Some("zqxw"), TemplateOrder::Name).expect("cari");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].name, "Judul biasa");
-        let none = list_items(&db, Some("tidakadaistilahini")).expect("cari kosong");
+        let none = list_items(&db, Some("tidakadaistilahini"), TemplateOrder::Name).expect("cari kosong");
         assert!(none.is_empty());
     }
 
@@ -975,7 +1163,14 @@ mod tests {
         mark_used(&db, a).expect("pakai");
         let last = last_used_item(&db).expect("ambil").expect("ada");
         assert_eq!(last.id, a);
-        assert_eq!(last.use_count, 1);
+        assert!(last.last_used_at.is_some());
+        // Menempel lagi memperbarui waktu terakhir dipakai.
+        db.conn
+            .execute("UPDATE item SET last_used_at = 1 WHERE id = ?1", params![a])
+            .expect("mundurkan waktu");
+        mark_used(&db, a).expect("pakai lagi");
+        let last = last_used_item(&db).expect("ambil lagi").expect("ada");
+        assert!(last.last_used_at.expect("waktu") > 1);
     }
 
     #[test]

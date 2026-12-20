@@ -116,6 +116,19 @@
   // ulang mengganti elemen baris di tengah klik sehingga pasangan
   // tekan-lepas putus, dan baris baru di bawah kursor diam menerima
   // hover hantu yang menarik pilihan balik dari panah.
+  // Pembaca layar mengikuti pilihan lewat aria-selected dan
+  // aria-activedescendant; fokus tetap di kolom pencarian.
+  function syncListAria() {
+    if (!entries.length) {
+      listEl.removeAttribute("aria-activedescendant");
+      qEl.removeAttribute("aria-activedescendant");
+      return;
+    }
+    var id = "panel-row-" + selected;
+    listEl.setAttribute("aria-activedescendant", id);
+    qEl.setAttribute("aria-activedescendant", id);
+  }
+
   function moveSelection(idx) {
     if (!entries.length) return;
     idx = Math.max(0, Math.min(idx, entries.length - 1));
@@ -124,8 +137,10 @@
     Array.prototype.forEach.call(listEl.querySelectorAll(".panel-row"), function (row) {
       var isSel = Number(row.getAttribute("data-idx")) === idx;
       row.classList.toggle("sel", isSel);
+      row.setAttribute("aria-selected", isSel ? "true" : "false");
       if (isSel) selEl = row;
     });
+    syncListAria();
     if (selEl) selEl.scrollIntoView({ block: "nearest" });
     renderPreview();
   }
@@ -205,6 +220,7 @@
         empty.textContent = t("noTemplates");
       }
       listEl.appendChild(empty);
+      syncListAria();
       previewKey = null;
       previewToken++; // batalkan pratinjau yang masih dalam perjalanan
       previewNameEl.textContent = "";
@@ -224,17 +240,22 @@
           lastGroup = group;
           var sec = document.createElement("div");
           sec.className = "panel-sec";
+          sec.setAttribute("role", "presentation");
           sec.textContent = group;
           listEl.appendChild(sec);
         }
       }
 
       var row = document.createElement("div");
+      row.id = "panel-row-" + idx;
       row.setAttribute("data-idx", String(idx));
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", idx === selected ? "true" : "false");
 
       if (entry.type === "branch") {
         var branch = entry.branch;
         row.className = "panel-row tree-branch" + (idx === selected ? " sel" : "");
+        row.setAttribute("aria-expanded", entry.open ? "true" : "false");
         var chev = window.BZ.icon("chevron");
         chev.className += " tree-chevron" + (entry.open ? " open" : "");
         row.appendChild(chev);
@@ -311,7 +332,7 @@
           row.appendChild(pinTag);
           nm = null;
         }
-        meta.textContent = entry.item.use_count > 0 ? entry.item.use_count + "x" : "";
+        meta.textContent = "";
       } else {
         nm.textContent = window.BZ.historyLabel(entry.hist);
         if (entry.hist.pinned) {
@@ -337,6 +358,7 @@
       listEl.appendChild(row);
     });
 
+    syncListAria();
     var selEl = listEl.querySelector(".panel-row.sel");
     if (selEl) selEl.scrollIntoView({ block: "nearest" });
     renderPreview();
@@ -409,7 +431,6 @@
     if (entry.type === "item") {
       var item = entry.item;
       var parts = [item.folder_name || t("noFolder")];
-      parts.push(item.use_count > 0 ? t("usedTimes", { count: item.use_count }) : t("neverUsed"));
       if (item.pinned) parts.push(t("pinnedTag"));
       setPreviewHead(item.name, parts.join(" · "));
       previewEl.innerHTML = "";
@@ -682,9 +703,14 @@
 
   function renderListPrompt(options) {
     promptBodyEl.innerHTML = "";
+    promptBodyEl.setAttribute("role", "listbox");
+    promptBodyEl.setAttribute("aria-label", promptTitleEl.textContent);
     options.forEach(function (option, idx) {
       var row = document.createElement("div");
+      row.id = "macro-option-" + idx;
       row.className = "macro-option" + (idx === promptSelected ? " sel" : "");
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", idx === promptSelected ? "true" : "false");
       var num = document.createElement("span");
       num.className = "num";
       num.textContent = idx < 9 ? String(idx + 1) : "";
@@ -703,6 +729,12 @@
       });
       promptBodyEl.appendChild(row);
     });
+    if (options.length) {
+      promptBodyEl.setAttribute(
+        "aria-activedescendant", "macro-option-" + promptSelected);
+    } else {
+      promptBodyEl.removeAttribute("aria-activedescendant");
+    }
     var selEl = promptBodyEl.querySelector(".macro-option.sel");
     if (selEl) selEl.scrollIntoView({ block: "nearest" });
     if (macroFlow) macroFlow.options = options;
@@ -718,8 +750,11 @@
       promptBodyEl.querySelectorAll(".macro-option"), function (row) {
         var isSel = Number(row.getAttribute("data-idx")) === promptSelected;
         row.classList.toggle("sel", isSel);
+        row.setAttribute("aria-selected", isSel ? "true" : "false");
         if (isSel) selEl = row;
       });
+    promptBodyEl.setAttribute(
+      "aria-activedescendant", "macro-option-" + promptSelected);
     if (selEl) selEl.scrollIntoView({ block: "nearest" });
   }
 
@@ -733,6 +768,9 @@
     promptTitleEl.textContent = t("openTargetTitle");
     promptHintEl.textContent = t("openPromptHint");
     promptConfirmBtn.hidden = false;
+    promptBodyEl.removeAttribute("role");
+    promptBodyEl.removeAttribute("aria-label");
+    promptBodyEl.removeAttribute("aria-activedescendant");
     promptBodyEl.innerHTML = "";
     targets.forEach(function (target) {
       var row = document.createElement("div");

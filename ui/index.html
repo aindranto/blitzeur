@@ -70,7 +70,7 @@ Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.</p>
             <span class="spacer"></span>
             <button id="delete" type="button" class="danger" data-i18n="delete">Hapus</button>
           </div>
-          <p id="status" class="status"></p>
+          <p id="status" class="status" role="status" aria-live="polite"></p>
         </section>
       </div>
 
@@ -98,7 +98,7 @@ Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.</p>
             <span class="spacer"></span>
             <button id="hist-delete" type="button" class="danger" data-i18n="delete">Hapus</button>
           </div>
-          <p id="hist-status" class="status"></p>
+          <p id="hist-status" class="status" role="status" aria-live="polite"></p>
         </section>
       </div>
 
@@ -114,7 +114,7 @@ Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.</p>
             <option value="en">English</option>
           </select>
           <p class="settings-note" data-i18n="languageNote">Berlaku langsung di panel, jendela utama, menu tray, dan nama hari/bulan makro.</p>
-          <p id="language-status" class="status"></p>
+          <p id="language-status" class="status" role="status" aria-live="polite"></p>
         </section>
 
         <section class="settings-block">
@@ -126,7 +126,19 @@ Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.</p>
             <option value="system" data-i18n="themeSystem">Ikuti sistem</option>
           </select>
           <p class="settings-note" data-i18n="themeNote">Berlaku langsung di panel dan jendela utama. Ikuti sistem membaca tema Windows.</p>
-          <p id="theme-status" class="status"></p>
+          <p id="theme-status" class="status" role="status" aria-live="polite"></p>
+        </section>
+
+        <section class="settings-block">
+          <h3 data-i18n="orderHeading">Urutan templat</h3>
+          <label for="template-order" data-i18n="orderLabel">Urutkan templat menurut</label>
+          <select id="template-order">
+            <option value="name" data-i18n="orderName">Nama A-Z</option>
+            <option value="last_used" data-i18n="orderLastUsed">Terakhir dipakai</option>
+            <option value="last_updated" data-i18n="orderLastUpdated">Terakhir diubah</option>
+          </select>
+          <p class="settings-note" data-i18n="orderNote">Berlaku di dalam tiap folder, cabang Disematkan, dan hasil pencarian, di panel dan jendela utama.</p>
+          <p id="order-status" class="status" role="status" aria-live="polite"></p>
         </section>
 
         <section class="settings-block">
@@ -139,7 +151,7 @@ Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.</p>
           <div class="actions">
             <button id="hk-reset" type="button" data-i18n="resetHotkeys">Kembalikan ke Ctrl+U dan Ctrl+O</button>
           </div>
-          <p id="hk-status" class="status"></p>
+          <p id="hk-status" class="status" role="status" aria-live="polite"></p>
         </section>
 
         <section class="settings-block">
@@ -153,7 +165,7 @@ Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.</p>
             <span id="hist-state" class="settings-note inline"></span>
           </div>
           <p class="settings-note" data-i18n="historySettingsNote">Riwayat tersimpan lokal di laptop ini dan tidak dikirim ke mana pun. Gambar di atas 10 MB tidak dicatat. Batasnya 200 teks dan 50 gambar; yang paling lama terhapus otomatis, kecuali yang disematkan. Jeda menghentikan pencatatan sementara tanpa menghapus riwayat yang sudah ada.</p>
-          <p id="settings-status" class="status"></p>
+          <p id="settings-status" class="status" role="status" aria-live="polite"></p>
         </section>
       </div>
     </div>

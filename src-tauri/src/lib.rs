@@ -82,6 +82,8 @@ pub struct Settings {
     pub language: String,
     /// Tema antarmuka: "dark", "light", atau "system".
     pub theme: String,
+    /// Urutan templat: "name", "last_used", atau "last_updated".
+    pub template_order: String,
     /// Key cabang tree yang tertutup ("folder:3", "none",
     /// "pinned", "history"). Berbagi antara panel dan jendela
     /// utama supaya keadaan buka-tutupnya sama di dua tempat.
@@ -102,6 +104,7 @@ impl Default for Settings {
             history_paused: false,
             language: "id".to_string(),
             theme: "dark".to_string(),
+            template_order: "name".to_string(),
             tree_closed: Vec::new(),
         }
     }
@@ -110,7 +113,7 @@ impl Default for Settings {
 /// Jepit ukuran jendela ke batas wajar. None untuk label tak dikenal.
 fn clamp_window_size(label: &str, width: f64, height: f64) -> Option<(f64, f64)> {
     let (min_width, min_height) = match label {
-        "panel" => (420.0, 360.0),
+        "panel" => (420.0, 440.0),
         "main" => (760.0, 520.0),
         _ => return None,
     };
@@ -183,6 +186,11 @@ fn load_settings(database: &db::Db) -> Settings {
         history_paused: db::get_setting(database, "history_paused").as_deref() == Some("1"),
         language: language.as_setting().to_string(),
         theme: normalize_theme(db::get_setting(database, "theme").as_deref()),
+        template_order: db::TemplateOrder::from_setting(
+            db::get_setting(database, "template_order").as_deref(),
+        )
+        .as_setting()
+        .to_string(),
         tree_closed: parse_tree_closed(
             db::get_setting(database, "tree_closed").as_deref().unwrap_or(""),
         ),
@@ -518,7 +526,12 @@ fn active_hotkeys(state: &AppState) -> (Shortcut, Shortcut) {
 #[tauri::command]
 fn list_items(state: tauri::State<'_, AppState>, query: Option<String>) -> Result<Vec<db::Item>, String> {
     let db = lock_db(&state);
-    db::list_items(&db, query.as_deref())
+    // Urutan dibaca dari setting tiap daftar dimuat, jadi ganti
+    // pengaturan langsung berlaku di panel dan jendela utama.
+    let order = db::TemplateOrder::from_setting(
+        db::get_setting(&db, "template_order").as_deref(),
+    );
+    db::list_items(&db, query.as_deref(), order)
 }
 
 #[tauri::command]
@@ -588,7 +601,7 @@ fn open_main(app: AppHandle) {
 /// tidak berurutan tidak menumpuk jadi lonjakan. Tepi berlawanan
 /// diam: menarik west menjaga sisi kanan (cur_x + cur_w) tetap,
 /// menarik north menjaga sisi bawah (cur_y + cur_h) tetap.
-/// Minimum panel 420x360, maksimum wajar 4000.
+/// Minimum panel 420x440, maksimum wajar 4000.
 fn resize_target(
     direction: &str,
     base_width: f64,
@@ -604,7 +617,7 @@ fn resize_target(
         if value.is_finite() { value } else { fallback }
     };
     let base_width = finite(base_width, cur_width).clamp(420.0, 4000.0);
-    let base_height = finite(base_height, cur_height).clamp(360.0, 4000.0);
+    let base_height = finite(base_height, cur_height).clamp(440.0, 4000.0);
     let dx = finite(dx, 0.0);
     let dy = finite(dy, 0.0);
 
@@ -623,7 +636,7 @@ fn resize_target(
         height = base_height - dy;
     }
     width = width.clamp(420.0, 4000.0);
-    height = height.clamp(360.0, 4000.0);
+    height = height.clamp(440.0, 4000.0);
 
     let mut x = cur_x;
     let mut y = cur_y;
@@ -937,6 +950,17 @@ fn set_theme(state: tauri::State<'_, AppState>, theme: String) -> Settings {
     let theme = normalize_theme(Some(&theme));
     let db = lock_db(&state);
     let _ = db::set_setting(&db, "theme", &theme);
+    load_settings(&db)
+}
+
+/// Ganti urutan templat. Tersimpan; jendela utama memuat ulang
+/// daftarnya sesudah perintah ini, panel membaca setting saat
+/// tampil, jadi berlaku langsung tanpa restart.
+#[tauri::command]
+fn set_template_order(state: tauri::State<'_, AppState>, order: String) -> Settings {
+    let order = db::TemplateOrder::from_setting(Some(&order));
+    let db = lock_db(&state);
+    let _ = db::set_setting(&db, "template_order", order.as_setting());
     load_settings(&db)
 }
 
@@ -1625,6 +1649,7 @@ pub fn run() {
             set_history_paused,
             set_language,
             set_theme,
+            set_template_order,
             list_history,
             get_history_preview,
             paste_history,
@@ -1808,6 +1833,7 @@ mod tests {
         assert!(!settings.history_paused);
         assert_eq!(settings.language, "id");
         assert_eq!(settings.theme, "dark");
+        assert_eq!(settings.template_order, "name");
 
         db::set_setting(&database, "panel_width", "900").expect("lebar panel");
         db::set_setting(&database, "panel_height", "100").expect("tinggi panel");
@@ -1819,11 +1845,12 @@ mod tests {
         db::set_setting(&database, "history_paused", "1").expect("riwayat jeda");
         db::set_setting(&database, "language", "en").expect("bahasa");
         db::set_setting(&database, "theme", "system").expect("tema");
+        db::set_setting(&database, "template_order", "last_used").expect("urutan");
 
         let settings = load_settings(&database);
         assert_eq!(settings.panel_width, 900.0);
-        // Di bawah minimum panel 420x360 dijepit.
-        assert_eq!(settings.panel_height, 360.0);
+        // Di bawah minimum panel 420x440 dijepit ke minimum baru.
+        assert_eq!(settings.panel_height, 440.0);
         // Di atas maksimum wajar dijepit.
         assert_eq!(settings.main_width, 4000.0);
         assert_eq!(settings.panel_list_width, 220.0);
@@ -1834,10 +1861,14 @@ mod tests {
         assert!(settings.history_paused);
         assert_eq!(settings.language, "en");
         assert_eq!(settings.theme, "system");
+        assert_eq!(settings.template_order, "last_used");
         // Nilai tema rusak kembali ke gelap.
         assert_eq!(normalize_theme(Some("ungu")), "dark");
         assert_eq!(normalize_theme(None), "dark");
         assert_eq!(normalize_theme(Some("light")), "light");
+        // Nilai urutan rusak kembali ke nama A-Z.
+        db::set_setting(&database, "template_order", "acak").expect("urutan rusak");
+        assert_eq!(load_settings(&database).template_order, "name");
     }
 
     #[test]
@@ -1884,9 +1915,9 @@ mod tests {
         let target = resize_target("west", 860.0, 560.0, 900.0, 0.0, 100.0, 50.0, 860.0, 560.0);
         assert_eq!(target, (540.0, 50.0, 420.0, 560.0));
 
-        // Tarik north melewati minimum: tinggi 360, bawah tetap.
+        // Tarik north melewati minimum: tinggi 440, bawah tetap.
         let target = resize_target("north", 860.0, 560.0, 0.0, 900.0, 100.0, 50.0, 860.0, 560.0);
-        assert_eq!(target, (100.0, 250.0, 860.0, 360.0));
+        assert_eq!(target, (100.0, 170.0, 860.0, 440.0));
 
         // Nilai rusak tidak membuat target NaN.
         let target = resize_target(
@@ -1926,7 +1957,7 @@ mod tests {
 
     #[test]
     fn clamp_window_size_bounds() {
-        assert_eq!(clamp_window_size("panel", 100.0, 100.0), Some((420.0, 360.0)));
+        assert_eq!(clamp_window_size("panel", 100.0, 100.0), Some((420.0, 440.0)));
         assert_eq!(clamp_window_size("main", 100.0, 100.0), Some((760.0, 520.0)));
         assert_eq!(
             clamp_window_size("panel", 9000.0, 9000.0),

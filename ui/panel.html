@@ -12,11 +12,11 @@
     <div class="panel-main">
       <div class="panel-left" id="panel-left">
         <div class="panel-search">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9aa3b5" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path></svg>
-          <input id="q" type="text" data-i18n-placeholder="panelSearchPlaceholder" autocomplete="off" spellcheck="false">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path></svg>
+          <input id="q" type="text" data-i18n-placeholder="panelSearchPlaceholder" autocomplete="off" spellcheck="false" aria-controls="list">
           <span class="key">Esc</span>
         </div>
-        <div id="list" class="panel-list"></div>
+        <div id="list" class="panel-list" role="listbox" tabindex="-1" data-i18n-aria="panelListAria"></div>
       </div>
       <div class="panel-divider" id="divider" data-i18n-title="dividerTitle"></div>
       <div class="panel-preview-wrap">
@@ -40,10 +40,10 @@
       </div>
     </div>
     <div class="panel-foot">
-      <span><b>1..9</b> <span data-i18n="footChoose">pilih</span></span>
-      <span><b>Enter</b> <span data-i18n="footPasteOpenFolder">tempel / buka folder</span></span>
-      <span><b data-i18n="footArrows">Panah kiri/kanan</b> <span data-i18n="footCloseOpenFolder">tutup/buka folder</span></span>
-      <span><b>Ctrl+C</b> <span data-i18n="footCopy">salin</span></span>
+      <span class="foot-hint"><b>1..9</b> <span data-i18n="footChoose">pilih</span></span>
+      <span class="foot-hint"><b>Enter</b> <span data-i18n="footPasteOpenFolder">tempel / buka folder</span></span>
+      <span class="foot-hint"><b data-i18n="footArrows">Panah kiri/kanan</b> <span data-i18n="footCloseOpenFolder">tutup/buka folder</span></span>
+      <span class="foot-hint"><b>Ctrl+C</b> <span data-i18n="footCopy">salin</span></span>
       <span class="spacer"></span>
       <button id="pause" type="button" data-i18n="pauseRecording">Jeda pencatatan</button>
       <button id="manage" type="button" data-i18n="manage">Kelola</button>

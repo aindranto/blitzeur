@@ -13,6 +13,8 @@
   var folderEl = document.getElementById("f-folder");
   var bodyEl = document.getElementById("f-body");
   var pinnedEl = document.getElementById("f-pinned");
+  var saveBtn = document.getElementById("save");
+  var copyBtn = document.getElementById("copy");
   var deleteBtn = document.getElementById("delete");
   var macroMenuEl = document.getElementById("macro-menu");
   var macroPreviewEl = document.getElementById("macro-preview");
@@ -45,6 +47,8 @@
   var languageStatusEl = document.getElementById("language-status");
   var themeEl = document.getElementById("theme");
   var themeStatusEl = document.getElementById("theme-status");
+  var orderEl = document.getElementById("template-order");
+  var orderStatusEl = document.getElementById("order-status");
   var histPauseSettingsBtn = document.getElementById("hist-pause-settings");
   var histStateEl = document.getElementById("hist-state");
   var settingsStatusEl = document.getElementById("settings-status");
@@ -79,16 +83,69 @@
   var histPreviewCache = {};
   var confirmClear = false;
   var confirmDeleteHist = false;
+  var confirmTimers = {};
 
+  // Pesan sukses bersifat sementara dan hilang sendiri; error
+  // menetap di area status sampai konteks berikutnya menggantinya.
+  var statusTimers = new WeakMap();
   function setStatusEl(el, text, isError) {
+    clearTimeout(statusTimers.get(el));
     el.textContent = text || "";
     el.className = "status" + (isError ? " error" : "");
+    if (text && !isError) {
+      statusTimers.set(el, setTimeout(function () {
+        if (el.textContent === text) el.textContent = "";
+      }, 3000));
+    }
+  }
+  // Umpan balik sukses dekat aksi: label tombol berubah sesaat.
+  var flashTimers = new WeakMap();
+  function flashButton(btn, doneKey, restoreKey) {
+    clearTimeout(flashTimers.get(btn));
+    btn.textContent = t(doneKey);
+    flashTimers.set(btn, setTimeout(function () {
+      btn.textContent = t(restoreKey);
+    }, 2000));
   }
   function setStatus(text, isError) { setStatusEl(statusEl, text, isError); }
   function fail(e) { setStatus(String(e), true); }
   function histFail(e) { setStatusEl(histStatusEl, String(e), true); }
   function hkFail(e) { setStatusEl(hkStatusEl, String(e), true); }
   function settingsFail(e) { setStatusEl(settingsStatusEl, String(e), true); }
+
+  // Konfirmasi dua klik tidak boleh tertinggal: reset sendiri
+  // sesudah 5 detik, saat fokus meninggalkan tombol, atau saat
+  // konteks berubah (halaman, pilihan, bahasa).
+  function resetConfirm(name) {
+    clearTimeout(confirmTimers[name]);
+    if (name === "delete") {
+      confirmDelete = false;
+      deleteBtn.textContent = t("delete");
+    } else if (name === "folder") {
+      confirmDeleteFolder = false;
+      deleteFolderBtn.textContent = t("deleteFolder");
+    } else if (name === "hist") {
+      confirmDeleteHist = false;
+      histDeleteBtn.textContent = t("delete");
+    } else if (name === "clear") {
+      confirmClear = false;
+      histClearBtn.textContent = t("clearHistory");
+    }
+  }
+  function resetAllConfirms() {
+    ["delete", "folder", "hist", "clear"].forEach(resetConfirm);
+  }
+  function armConfirm(name, btn, labelKey) {
+    btn.textContent = t(labelKey);
+    clearTimeout(confirmTimers[name]);
+    confirmTimers[name] = setTimeout(function () {
+      resetConfirm(name);
+    }, 5000);
+  }
+  deleteBtn.addEventListener("blur", function () { resetConfirm("delete"); });
+  deleteFolderBtn.addEventListener("blur", function () { resetConfirm("folder"); });
+  histDeleteBtn.addEventListener("blur", function () { resetConfirm("hist"); });
+  histClearBtn.addEventListener("blur", function () { resetConfirm("clear"); });
 
   /* ================= Halaman Templat (v0.1) ================= */
 
@@ -109,8 +166,7 @@
       btn.appendChild(cnt);
       btn.addEventListener("click", function () {
         activeFolder = value;
-        confirmDeleteFolder = false;
-        deleteFolderBtn.textContent = t("deleteFolder");
+        resetConfirm("folder");
         renderFolders();
         renderItems();
       });
@@ -169,13 +225,12 @@
     p.textContent = item.body.replace(/\s+/g, " ");
     btn.appendChild(p);
 
-    var m = document.createElement("span");
-    m.className = "m";
-    var parts = [];
-    if (item.folder_name) parts.push(item.folder_name);
-    parts.push(item.use_count > 0 ? t("usedTimes", { count: item.use_count }) : t("neverUsed"));
-    m.textContent = parts.join(" · ");
-    btn.appendChild(m);
+    if (item.folder_name) {
+      var m = document.createElement("span");
+      m.className = "m";
+      m.textContent = item.folder_name;
+      btn.appendChild(m);
+    }
 
     btn.addEventListener("click", function () { editItem(item); });
     return btn;
@@ -269,8 +324,7 @@
 
   function editItem(item) {
     editingId = item.id;
-    confirmDelete = false;
-    deleteBtn.textContent = t("delete");
+    resetConfirm("delete");
     titleEl.textContent = t("editTemplate");
     nameEl.value = item.name;
     bodyEl.value = item.body;
@@ -284,8 +338,7 @@
 
   function newItem() {
     editingId = null;
-    confirmDelete = false;
-    deleteBtn.textContent = t("delete");
+    resetConfirm("delete");
     titleEl.textContent = t("newTemplate");
     nameEl.value = "";
     bodyEl.value = "";
@@ -387,7 +440,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
 
   bodyEl.addEventListener("input", updateMacroPreview);
 
-  document.getElementById("save").addEventListener("click", function () {
+  saveBtn.addEventListener("click", function () {
     invoke("save_item", {
       id: editingId,
       folderId: folderEl.value ? Number(folderEl.value) : null,
@@ -397,12 +450,13 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
     }).then(function (id) {
       editingId = id;
       titleEl.textContent = t("editTemplate");
-      setStatus(t("saved"));
+      setStatus("");
+      flashButton(saveBtn, "savedButton", "save");
       return load();
     }).catch(fail);
   });
 
-  document.getElementById("copy").addEventListener("click", function () {
+  copyBtn.addEventListener("click", function () {
     if (!editingId) {
       setStatus(t("saveFirstToCopy"), true);
       return;
@@ -414,7 +468,8 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
           setStatus(t("listCopyViaPanel"), true);
           return null;
         }
-        setStatus(t("copiedNoActions"));
+        setStatus("");
+        flashButton(copyBtn, "copiedButton", "copyContent");
         return load();
       })
       .catch(fail);
@@ -427,7 +482,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
     }
     if (!confirmDelete) {
       confirmDelete = true;
-      deleteBtn.textContent = t("confirmDelete");
+      armConfirm("delete", deleteBtn, "confirmDelete");
       return;
     }
     invoke("delete_item", { id: editingId })
@@ -440,6 +495,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
   });
 
   searchEl.addEventListener("input", function () {
+    resetConfirm("delete");
     clearTimeout(debounce);
     debounce = setTimeout(load, 120);
   });
@@ -482,14 +538,13 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
     }
     if (!confirmDeleteFolder) {
       confirmDeleteFolder = true;
-      deleteFolderBtn.textContent = t("confirmDeleteFolder");
+      armConfirm("folder", deleteFolderBtn, "confirmDeleteFolder");
       return;
     }
     invoke("delete_folder", { id: activeFolder })
       .then(function () {
         activeFolder = null;
-        confirmDeleteFolder = false;
-        deleteFolderBtn.textContent = t("deleteFolder");
+        resetConfirm("folder");
         setStatus(t("folderDeleted"));
         return load();
       })
@@ -506,6 +561,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
   };
 
   function showPage(name) {
+    resetAllConfirms();
     currentPage = name;
     navBtns.forEach(function (btn) {
       btn.className = "nav-row" + (btn.getAttribute("data-page") === name ? " sel" : "");
@@ -573,14 +629,18 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
     window.BZ.setTheme(s && s.theme);
     if (languageEl) languageEl.value = window.BZ.language();
     if (themeEl) themeEl.value = window.BZ.theme();
+    if (orderEl) {
+      orderEl.value = ["name", "last_used", "last_updated"].indexOf(s && s.template_order) >= 0
+        ? s.template_order : "name";
+    }
     renderFolders();
     renderMacroMenu();
     renderHistList();
     histPreviewKey = null;
     renderHistPreview();
     updateHistButtons();
-    if (!confirmDelete) deleteBtn.textContent = t("delete");
-    if (!confirmDeleteFolder) deleteFolderBtn.textContent = t("deleteFolder");
+    resetConfirm("delete");
+    resetConfirm("folder");
     titleEl.textContent = editingId ? t("editTemplate") : t("newTemplate");
     settingsLoaded = true;
     closedBranches = {};
@@ -669,6 +729,22 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
     });
   }
 
+  if (orderEl) {
+    orderEl.addEventListener("change", function () {
+      invoke("set_template_order", { order: orderEl.value })
+        .then(function (s) {
+          applySettings(s);
+          // Daftar dimuat ulang supaya urutan baru langsung terlihat.
+          load();
+          setStatusEl(orderStatusEl, t("orderSaved"));
+        })
+        .catch(function (e) {
+          orderEl.value = (settings && settings.template_order) || "name";
+          setStatusEl(orderStatusEl, String(e), true);
+        });
+    });
+  }
+
   /* ================= Halaman Riwayat ================= */
 
   function selectedHist() {
@@ -688,6 +764,8 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
     histClearBtn.disabled = !hasUnpinned;
     if (!confirmClear) histClearBtn.textContent = t("clearHistory");
     if (!confirmDeleteHist) histDeleteBtn.textContent = t("delete");
+    // Label tombol yang sedang berkedip sukses mengikuti bahasa baru
+    // saat timernya selesai; tidak perlu diubah di sini.
   }
 
   function renderHistList() {
@@ -736,7 +814,8 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
       btn.addEventListener("click", function () {
         if (selectedHistId !== hist.id) {
           selectedHistId = hist.id;
-          confirmDeleteHist = false;
+          resetConfirm("hist");
+          resetConfirm("clear");
         }
         renderHistList();
         renderHistPreview();
@@ -852,8 +931,8 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
           selectedHistId = histEntries.length ? histEntries[0].id : null;
           histPreviewKey = null;
         }
-        confirmClear = false;
-        confirmDeleteHist = false;
+        resetConfirm("clear");
+        resetConfirm("hist");
         histPreviewCache = {};
         renderHistList();
         renderHistPreview();
@@ -884,7 +963,8 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
   }
 
   histSearchEl.addEventListener("input", function () {
-    confirmClear = false;
+    resetConfirm("clear");
+    resetConfirm("hist");
     updateHistButtons();
     clearTimeout(histDebounce);
     histDebounce = setTimeout(loadHistory, 120);
@@ -916,7 +996,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
     if (!hist) return;
     if (!confirmDeleteHist) {
       confirmDeleteHist = true;
-      histDeleteBtn.textContent = t("confirmDelete");
+      armConfirm("hist", histDeleteBtn, "confirmDelete");
       return;
     }
     invoke("delete_history", { id: hist.id })
@@ -931,7 +1011,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
   histClearBtn.addEventListener("click", function () {
     if (!confirmClear) {
       confirmClear = true;
-      histClearBtn.textContent = t("confirmClear");
+      armConfirm("clear", histClearBtn, "confirmClear");
       return;
     }
     invoke("clear_history")
