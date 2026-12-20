@@ -14,7 +14,6 @@
 
 use tauri::AppHandle;
 
-use crate::i18n::tr;
 #[cfg(windows)]
 use tauri::Manager;
 
@@ -337,7 +336,7 @@ mod watcher {
 
     use tauri::AppHandle;
 
-use crate::i18n::tr;
+    use crate::i18n::tr;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows::Win32::Graphics::Gdi::HBRUSH;

@@ -19,8 +19,6 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::i18n::tr;
-
 /// Batas ukuran gambar DIB yang dicatat/dipulihkan: 10 MB.
 pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 /// Batas ukuran teks riwayat: 1 MB (byte UTF-16 di clipboard).
@@ -80,6 +78,7 @@ pub fn own_write_suppressed(seq: u32) -> bool {
 
 #[cfg(windows)]
 mod win {
+    use crate::i18n::tr;
     use std::ffi::c_void;
     use std::time::{Duration, Instant};
 
