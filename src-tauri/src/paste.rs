@@ -28,7 +28,7 @@ mod win {
     use std::ffi::c_void;
     use std::time::{Duration, Instant};
 
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, POINT};
+    use windows::Win32::Foundation::{CloseHandle, GlobalFree, HANDLE, HWND, POINT};
     use windows::Win32::Security::{
         GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
     };
@@ -37,7 +37,7 @@ mod win {
         IsClipboardFormatAvailable, OpenClipboard, SetClipboardData,
     };
     use windows::Win32::System::Memory::{
-        GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+        GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
     };
     use windows::Win32::System::Threading::{
         GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,

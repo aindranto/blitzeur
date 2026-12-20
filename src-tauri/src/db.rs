@@ -218,7 +218,7 @@ fn seed_if_needed(conn: &Connection) -> Result<bool, String> {
             conn.execute(
                 "INSERT INTO item(folder_id, name, body, pinned, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-                params![folder_id, name, body, *pinned as i64, now],
+                params![folder_id, name, body, pinned as i64, now],
             )
             .map_err(|e| e.to_string())?;
         }
