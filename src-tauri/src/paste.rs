@@ -532,7 +532,7 @@ mod win {
     /// Baris baru diketik sebagai Enter, tab sebagai Tab.
     fn type_text(text: &str) -> Result<(), String> {
         let mut inputs: Vec<INPUT> = Vec::new();
-        let mut flush = |inputs: &mut Vec<INPUT>| -> Result<(), String> {
+        let flush = |inputs: &mut Vec<INPUT>| -> Result<(), String> {
             let result = send_inputs(inputs);
             inputs.clear();
             std::thread::sleep(Duration::from_millis(10));
@@ -611,7 +611,7 @@ mod win {
         if result.0 as isize > 32 {
             Ok(())
         } else {
-            Err(format!("Tidak bisa membuka "{target}". Periksa targetnya masih ada."))
+            Err(format!("Tidak bisa membuka {target}. Periksa targetnya masih ada."))
         }
     }
 
