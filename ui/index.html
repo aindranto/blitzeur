@@ -169,6 +169,16 @@ Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.</p>
         </section>
 
         <section class="settings-block">
+          <h3 data-i18n="autostartHeading">Mulai otomatis</h3>
+          <label class="check">
+            <input id="autostart" type="checkbox" disabled>
+            <span data-i18n="autostartLabel">Mulai otomatis saat Windows nyala</span>
+          </label>
+          <p class="settings-note" data-i18n="autostartNote">Blitzeur langsung tinggal di tray dan siap dari hotkey, jendela utama tidak muncul. Bawaannya mati. Kalau memakai versi portable lalu file-nya dipindah, matikan dan nyalakan lagi sakelar ini dari tempat baru supaya Windows menunjuk ke file yang benar.</p>
+          <p id="autostart-status" class="status" role="status" aria-live="polite"></p>
+        </section>
+
+        <section class="settings-block">
           <h3 data-i18n="aboutHeading">Tentang</h3>
           <p id="app-version" class="settings-note"></p>
           <label class="check">

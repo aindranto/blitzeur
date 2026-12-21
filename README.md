@@ -17,6 +17,7 @@ Blitzeur tinggal di tray. Semua data tersimpan lokal di komputer sendiri, dalam 
 - **Ctrl+O** menempel ulang templat terakhir yang dipakai. Kalau templat itu berisi pilihan daftar atau perintah buka, panel dibuka untuk memilih atau mengonfirmasi.
 - Tombol **Kelola** di panel, atau klik ikon tray, membuka jendela utama untuk menambah, mengubah, dan menghapus folder serta templat. Daftar templat di jendela utama juga berbentuk tree folder yang bisa dibuka-tutup; pencarian di sana tetap datar. Templat yang disematkan selalu tampil di cabang Disematkan paling atas panel. Ukuran jendela utama juga bisa diubah dan diingat.
 - Menutup jendela utama hanya menyembunyikan Blitzeur ke tray. Keluar sepenuhnya lewat menu tray.
+- Blitzeur bisa mulai otomatis saat Windows nyala, langsung tinggal di tray tanpa jendela utama. Sakelarnya di Pengaturan, bawaannya mati. Kalau memakai versi portable lalu file-nya dipindah, matikan dan nyalakan lagi sakelarnya dari tempat baru.
 
 Saat pertama kali jalan, Blitzeur mengisi beberapa templat contoh berlabel "Contoh:" supaya bisa langsung dicoba. Contoh itu aman dihapus.
 
@@ -135,6 +136,8 @@ Teknologi: Tauri 2 dengan WebView2, inti Rust, SQLite dengan WAL dan pencarian F
 
 ## Versi
 
+0.9.0: mulai otomatis saat Windows nyala. Sakelar baru di Pengaturan, bawaan mati; keadaan sakelar dibaca dari pendaftaran sebenarnya di Windows, dan peluncuran otomatis langsung tinggal di tray tanpa jendela utama, siap dari hotkey. Catatan portable yang file-nya dipindah ditulis di keterangan sakelar.
+
 0.8.0: pesan merah state not managed saat pengaturan dimuat diperbaiki, permintaan awal dicoba lagi otomatis diam-diam dan pesan gagalnya manusiawi. Pengaturan dapat bagian Tentang berisi versi aplikasi, tombol Cek update ke rilis GitHub, dan sakelar cek otomatis sekali sehari yang bawaannya nyala dan bisa dimatikan; hasil versi baru hanya tampil di Pengaturan dengan tombol ke halaman rilis, tanpa unduh atau pasang otomatis.
 
 0.7.1: pembeda cabang folder. Baris cabang di jendela utama dan panel jadi kartu dengan latar, garis tepi, dan jarak antar cabang, supaya folder sejajar tidak lagi terbaca bersarang; jumlah isi cabang di jendela utama jadi label "2 templat" yang ikut bahasa. Visual saja, tanpa perubahan data atau perilaku.
@@ -181,6 +184,7 @@ Blitzeur lives in the tray. All data is stored locally on your own computer, in 
 - **Ctrl+O** pastes the last used template again. If that template contains a list choice or an open command, the panel opens to choose or confirm.
 - The **Manage** button in the panel, or clicking the tray icon, opens the main window to add, edit, and delete folders and templates. The template list in the main window is also a folder tree that opens and closes; searching there stays flat. Pinned templates always show in the Pinned branch at the top of the panel. The main window size can also be changed and is remembered.
 - Closing the main window only hides Blitzeur to the tray. Quit completely from the tray menu.
+- Blitzeur can start automatically when Windows starts, going straight to the tray with no main window. The switch is in Settings and off by default. If you use the portable version and move its file, turn the switch off and on again from the new location.
 
 On first run, Blitzeur fills in a few sample templates labeled "Contoh:" so you can try it right away. Those samples are safe to delete.
 
@@ -298,6 +302,8 @@ The result is an NSIS installer in `src-tauri/target/release/bundle/nsis/` and a
 Technology: Tauri 2 with WebView2, a Rust core, SQLite with WAL and FTS5 search. The interface is plain HTML/CSS/JS without a framework.
 
 ## Versions
+
+0.9.0: start automatically when Windows starts. A new switch in Settings, off by default; the switch state is read from the actual registration in Windows, and an automatic launch goes straight to the tray with no main window, ready from the hotkey. The note about a moved portable file is written under the switch.
 
 0.8.0: the red state not managed message while settings load is fixed; initial requests retry silently and failure messages are human. Settings gains an About section with the app version, a Check for updates button against GitHub releases, and a once-a-day automatic check switch that is on by default and can be turned off; a new version only shows in Settings with a button to the release page, with no automatic download or install.
 

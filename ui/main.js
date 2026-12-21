@@ -49,6 +49,8 @@
   var themeStatusEl = document.getElementById("theme-status");
   var orderEl = document.getElementById("template-order");
   var orderStatusEl = document.getElementById("order-status");
+  var autostartEl = document.getElementById("autostart");
+  var autostartStatusEl = document.getElementById("autostart-status");
   var appVersionEl = document.getElementById("app-version");
   var updateAutoEl = document.getElementById("update-auto");
   var checkUpdateBtn = document.getElementById("check-update");
@@ -580,6 +582,9 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
       loadHistory();
     } else if (name === "settings") {
       refreshSettings();
+      // Keadaan mulai otomatis bisa berubah dari Pengaturan
+      // Windows, jadi dibaca ulang tiap halaman ini dibuka.
+      refreshAutostart();
     }
   }
 
@@ -750,6 +755,66 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
           setStatusEl(orderStatusEl, String(e), true);
         });
     });
+  }
+
+  /* ================= Mulai otomatis ================= */
+
+  // Keadaan sakelar selalu dari pendaftaran sebenarnya di Windows,
+  // bukan tebakan antarmuka. null berarti belum berhasil dibaca.
+  var autostartKnown = null;
+  var autostartBusy = false;
+
+  function renderAutostart() {
+    if (!autostartEl) return;
+    autostartEl.checked = autostartKnown === true;
+    autostartEl.disabled = autostartBusy || autostartKnown === null;
+  }
+
+  function refreshAutostart() {
+    if (!autostartEl || autostartBusy) return;
+    window.BZ.invokeRetry("get_autostart_enabled")
+      .then(function (enabled) {
+        autostartKnown = !!enabled;
+        renderAutostart();
+      })
+      .catch(function () {
+        autostartKnown = null;
+        renderAutostart();
+        setStatusEl(autostartStatusEl, t("autostartLoadFailed"), true);
+      });
+  }
+
+  if (autostartEl) {
+    autostartEl.addEventListener("change", function () {
+      if (autostartBusy || autostartKnown === null) {
+        renderAutostart();
+        return;
+      }
+      var desired = autostartEl.checked;
+      autostartBusy = true;
+      renderAutostart();
+      invoke("set_autostart_enabled", { enabled: desired })
+        .then(function (actual) {
+          autostartKnown = !!actual;
+          setStatusEl(autostartStatusEl,
+            autostartKnown ? t("autostartOn") : t("autostartOff"));
+        })
+        .catch(function () {
+          // Gagal: baca keadaan sebenarnya lagi, sakelar kembali
+          // ke sana, pesannya manusiawi tanpa teks teknis.
+          return window.BZ.invokeRetry("get_autostart_enabled")
+            .then(function (enabled) { autostartKnown = !!enabled; })
+            .catch(function () { autostartKnown = null; })
+            .then(function () {
+              setStatusEl(autostartStatusEl, t("autostartFailed"), true);
+            });
+        })
+        .then(function () {
+          autostartBusy = false;
+          renderAutostart();
+        });
+    });
+    refreshAutostart();
   }
 
   /* ================= Tentang dan cek update ================= */

@@ -1,6 +1,6 @@
 [package]
 name = "blitzeur"
-version = "0.8.0"
+version = "0.9.0"
 description = "Blitzeur - templat teks cepat untuk Windows"
 authors = ["Agung Indra Oktoverianto"]
 edition = "2021"
@@ -23,6 +23,9 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-global-shortcut = "2"
+# Mulai otomatis saat Windows nyala: entri Run per pengguna,
+# tanpa hak administrator. Hanya dipakai dari Rust.
+tauri-plugin-autostart = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [

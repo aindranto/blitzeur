@@ -23,7 +23,39 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, WebviewWindow, WindowEvent,
 };
+use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+/// Argumen yang ditulis pendaftaran mulai otomatis. Kehadirannya
+/// menandai peluncuran dari Windows saat login, bukan dibuka manual.
+const AUTOSTART_ARG: &str = "--autostart";
+
+/// Apakah daftar argumen ini berasal dari mulai otomatis.
+fn launched_via_autostart<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter().any(|arg| arg.as_ref() == AUTOSTART_ARG)
+}
+
+/// Jendela utama hanya ditampilkan saat pertama kali jalan dan
+/// dibuka manual. Mulai otomatis selalu langsung ke tray, termasuk
+/// pada jalan pertama sesudah sakelar dinyalakan.
+fn should_show_main_on_start(first_run: bool, via_autostart: bool) -> bool {
+    first_run && !via_autostart
+}
+
+/// Tindakan pendaftaran yang perlu dilakukan untuk mencapai keadaan
+/// yang diminta: Some(true) daftarkan, Some(false) hapus, None
+/// keadaan sebenarnya sudah sesuai.
+fn autostart_action(current: bool, desired: bool) -> Option<bool> {
+    if current == desired {
+        None
+    } else {
+        Some(desired)
+    }
+}
 
 pub(crate) struct AppState {
     db: Mutex<db::Db>,
@@ -1020,6 +1052,46 @@ fn set_update_check_enabled(state: tauri::State<'_, AppState>, enabled: bool) ->
     load_settings(&db)
 }
 
+/// Keadaan mulai otomatis dibaca dari pendaftaran sebenarnya di
+/// Windows, bukan setting tersimpan, supaya perubahan dari
+/// Pengaturan Windows ikut terbaca di sakelar Blitzeur.
+#[tauri::command]
+fn get_autostart_enabled(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|_| {
+        i18n::tr(
+            "Keadaan mulai otomatis tidak bisa dibaca sekarang.",
+            "The automatic start state could not be read right now.",
+        )
+        .to_string()
+    })
+}
+
+/// Nyalakan atau matikan mulai otomatis. Mengembalikan keadaan
+/// sebenarnya sesudah perubahan; gagal memberi pesan manusiawi dan
+/// antarmuka mengembalikan sakelar ke keadaan sebenarnya.
+#[tauri::command]
+fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let failed = || {
+        i18n::tr(
+            "Pengaturan mulai otomatis tidak bisa diubah. Sakelar dikembalikan ke keadaan sebenarnya.",
+            "The automatic start setting could not be changed. The switch was restored to its actual state.",
+        )
+        .to_string()
+    };
+    let manager = app.autolaunch();
+    let current = manager.is_enabled().map_err(|_| failed())?;
+    match autostart_action(current, enabled) {
+        Some(true) => manager.enable().map_err(|_| failed())?,
+        Some(false) => manager.disable().map_err(|_| failed())?,
+        None => {}
+    }
+    let actual = manager.is_enabled().map_err(|_| failed())?;
+    if actual != enabled {
+        return Err(failed());
+    }
+    Ok(actual)
+}
+
 /// Simpan hasil cek update yang berhasil supaya Pengaturan langsung
 /// menampilkan keadaan terakhir tanpa memeriksa lagi.
 fn store_update_status(database: &db::Db, status: &update::UpdateStatus) {
@@ -1721,9 +1793,23 @@ pub fn run() {
     tauri::Builder::default()
         // Satu instance saja: menjalankan Blitzeur kedua kali cukup
         // menampilkan jendela yang sudah ada.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // Peluncuran kedua dari mulai otomatis tidak boleh
+            // memunculkan jendela utama; yang dibuka manual tetap
+            // menampilkan jendela yang sudah ada.
+            if !launched_via_autostart(args.iter()) {
+                show_main(app);
+            }
         }))
+        // Mulai otomatis saat Windows nyala, bawaan mati: plugin
+        // hanya mendaftarkan bila pengguna menyalakan sakelarnya.
+        // Argumen penanda membuat peluncuran otomatis langsung ke
+        // tray. Perintahnya hanya dipakai dari Rust, jadi tidak ada
+        // izin plugin yang dibuka untuk antarmuka.
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![AUTOSTART_ARG]),
+        ))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -1770,6 +1856,8 @@ pub fn run() {
             set_template_order,
             get_app_info,
             set_update_check_enabled,
+            get_autostart_enabled,
+            set_autostart_enabled,
             check_update,
             open_release_page,
             list_history,
@@ -1893,7 +1981,12 @@ pub fn run() {
                 });
             }
 
-            if first_run {
+            // Mulai otomatis langsung ke tray: jendela utama dan
+            // panel memang tersembunyi dari konfigurasi, dan jalan
+            // pertama pun tidak memunculkannya. Tray dan hotkey di
+            // atas sudah siap sebelum titik ini.
+            let via_autostart = launched_via_autostart(std::env::args().skip(1));
+            if should_show_main_on_start(first_run, via_autostart) {
                 show_main(app.handle());
             }
             Ok(())
@@ -2108,6 +2201,35 @@ mod tests {
             load_settings(&database).tree_closed,
             vec!["folder:7".to_string(), "history".to_string()]
         );
+    }
+
+    #[test]
+    fn autostart_launch_detection() {
+        assert!(launched_via_autostart(["--autostart"]));
+        assert!(launched_via_autostart(["--lain", "--autostart"]));
+        assert!(!launched_via_autostart([] as [&str; 0]));
+        assert!(!launched_via_autostart(["--autostart=1"]));
+        assert!(!launched_via_autostart(["autostart"]));
+    }
+
+    #[test]
+    fn autostart_start_shows_no_main_window() {
+        // Jalan pertama manual: jendela utama tampil.
+        assert!(should_show_main_on_start(true, false));
+        // Jalan pertama dari mulai otomatis: langsung tray.
+        assert!(!should_show_main_on_start(true, true));
+        // Bukan jalan pertama: tetap tray seperti sekarang, manual
+        // maupun otomatis.
+        assert!(!should_show_main_on_start(false, false));
+        assert!(!should_show_main_on_start(false, true));
+    }
+
+    #[test]
+    fn autostart_action_only_when_state_differs() {
+        assert_eq!(autostart_action(false, true), Some(true));
+        assert_eq!(autostart_action(true, false), Some(false));
+        assert_eq!(autostart_action(true, true), None);
+        assert_eq!(autostart_action(false, false), None);
     }
 
     #[test]
