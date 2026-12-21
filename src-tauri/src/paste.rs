@@ -697,12 +697,19 @@ mod win {
     pub fn paste_image(target: Option<isize>, dib: &[u8]) -> Result<(), String> {
         paste_data(target, &ClipboardData::Image(dib.to_vec()))
     }
+
+    /// Buka satu URL https di browser bawaan (halaman rilis).
+    /// Pemanggil wajib memvalidasi URL-nya lebih dulu.
+    pub fn open_url(url: &str) -> Result<(), String> {
+        open_target(url)
+    }
 }
 
 #[cfg(windows)]
 pub use win::{
     clipboard_owner_app, clipboard_sequence, cursor_pos, execute_segments, foreground_hwnd,
-    local_now, paste_image, paste_text, read_clipboard_data, read_clipboard_text, window_center,
+    local_now, open_url, paste_image, paste_text, read_clipboard_data, read_clipboard_text,
+    window_center,
     write_clipboard_image, write_clipboard_text,
 };
 
@@ -777,6 +784,15 @@ pub fn execute_segments(
 #[cfg(not(windows))]
 pub fn paste_text(_target: Option<isize>, _text: &str) -> Result<(), String> {
     Err(tr("Penempelan hanya didukung di Windows pada versi ini.", "Pasting is only supported on Windows in this version.").to_string())
+}
+
+#[cfg(not(windows))]
+pub fn open_url(_url: &str) -> Result<(), String> {
+    Err(crate::i18n::tr(
+        "Membuka halaman hanya didukung di Windows pada versi ini.",
+        "Opening pages is only supported on Windows in this version.",
+    )
+    .to_string())
 }
 
 #[cfg(not(windows))]

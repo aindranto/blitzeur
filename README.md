@@ -2,7 +2,7 @@
 
 Templat teks cepat untuk Windows, plus riwayat clipboard dan makro templat. Tekan **Ctrl+U** di aplikasi mana pun, cari templat atau item riwayat, tekan **Enter**, isinya langsung masuk ke aplikasi yang sedang aktif.
 
-Blitzeur tinggal di tray. Semua data tersimpan lokal di komputer sendiri, dalam database SQLite di folder data aplikasi. Tidak ada akun dan tidak ada koneksi jaringan.
+Blitzeur tinggal di tray. Semua data tersimpan lokal di komputer sendiri, dalam database SQLite di folder data aplikasi. Tidak ada akun. Satu-satunya koneksi jaringan adalah cek update ke rilis publik GitHub, sekali sehari saat aplikasi dibuka, dan bisa dimatikan di Pengaturan bagian Tentang; kalau mati, tidak ada permintaan jaringan sama sekali kecuali tombol Cek update ditekan sendiri. Tidak ada data templat atau riwayat yang dikirim, dan update tidak pernah diunduh atau dipasang otomatis.
 
 ## Cara pakai
 
@@ -135,6 +135,8 @@ Teknologi: Tauri 2 dengan WebView2, inti Rust, SQLite dengan WAL dan pencarian F
 
 ## Versi
 
+0.8.0: pesan merah state not managed saat pengaturan dimuat diperbaiki, permintaan awal dicoba lagi otomatis diam-diam dan pesan gagalnya manusiawi. Pengaturan dapat bagian Tentang berisi versi aplikasi, tombol Cek update ke rilis GitHub, dan sakelar cek otomatis sekali sehari yang bawaannya nyala dan bisa dimatikan; hasil versi baru hanya tampil di Pengaturan dengan tombol ke halaman rilis, tanpa unduh atau pasang otomatis.
+
 0.7.1: pembeda cabang folder. Baris cabang di jendela utama dan panel jadi kartu dengan latar, garis tepi, dan jarak antar cabang, supaya folder sejajar tidak lagi terbaca bersarang; jumlah isi cabang di jendela utama jadi label "2 templat" yang ikut bahasa. Visual saja, tanpa perubahan data atau perilaku.
 
 0.7.0: tindak lanjut audit UI. Baris daftar tidak lagi meluber, teks sekunder dan tombol utama lolos kontras di dua tema, tombol folder tidak terpotong di jendela sempit, panel minimum lebih tinggi dengan petunjuk kaki disembunyikan di lebar sempit, hover dan indikator fokus lebih jelas, ikon pencarian mengikuti tema, badge kosong disembunyikan, skala ukuran huruf dirapikan, daftar panel dikenali pembaca layar, pesan sukses tampil sesaat dekat aksi, dan konfirmasi hapus batal sendiri sesudah beberapa detik. Hitungan pemakaian templat dihapus total, tampilannya dan pencatatannya, kolom lamanya dibersihkan dari database; urutan templat sekarang diatur di Pengaturan: Nama A-Z, Terakhir dipakai, atau Terakhir diubah.
@@ -164,7 +166,7 @@ Teknologi: Tauri 2 dengan WebView2, inti Rust, SQLite dengan WAL dan pencarian F
 
 Fast text templates for Windows, plus clipboard history and template macros. Press **Ctrl+U** in any app, search for a template or history item, press **Enter**, and its content goes straight into the active app.
 
-Blitzeur lives in the tray. All data is stored locally on your own computer, in an SQLite database in the app data folder. There is no account and no network connection.
+Blitzeur lives in the tray. All data is stored locally on your own computer, in an SQLite database in the app data folder. There is no account. The only network connection is the update check against public GitHub releases, once a day when the app opens, and it can be turned off in Settings under About; when off, there are no network requests at all except when you press Check for updates yourself. No template or history data is sent, and updates are never downloaded or installed automatically.
 
 ## How to use
 
@@ -296,6 +298,8 @@ The result is an NSIS installer in `src-tauri/target/release/bundle/nsis/` and a
 Technology: Tauri 2 with WebView2, a Rust core, SQLite with WAL and FTS5 search. The interface is plain HTML/CSS/JS without a framework.
 
 ## Versions
+
+0.8.0: the red state not managed message while settings load is fixed; initial requests retry silently and failure messages are human. Settings gains an About section with the app version, a Check for updates button against GitHub releases, and a once-a-day automatic check switch that is on by default and can be turned off; a new version only shows in Settings with a button to the release page, with no automatic download or install.
 
 0.7.1: folder branch distinction. Branch rows in the main window and panel are now cards with a background, border, and spacing between branches, so sibling folders no longer read as nested; the branch count in the main window is a "2 templates" label that follows the language. Visual only, no data or behaviour change.
 

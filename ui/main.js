@@ -49,6 +49,11 @@
   var themeStatusEl = document.getElementById("theme-status");
   var orderEl = document.getElementById("template-order");
   var orderStatusEl = document.getElementById("order-status");
+  var appVersionEl = document.getElementById("app-version");
+  var updateAutoEl = document.getElementById("update-auto");
+  var checkUpdateBtn = document.getElementById("check-update");
+  var openReleaseBtn = document.getElementById("open-release");
+  var updateStatusEl = document.getElementById("update-status");
   var histPauseSettingsBtn = document.getElementById("hist-pause-settings");
   var histStateEl = document.getElementById("hist-state");
   var settingsStatusEl = document.getElementById("settings-status");
@@ -312,14 +317,14 @@
 
   function load() {
     return Promise.all([
-      invoke("list_folders"),
-      invoke("list_items", { query: searchEl.value.trim() || null }),
+      window.BZ.invokeRetry("list_folders"),
+      window.BZ.invokeRetry("list_items", { query: searchEl.value.trim() || null }),
     ]).then(function (res) {
       folders = res[0];
       items = res[1];
       renderFolders();
       renderItems();
-    }).catch(fail);
+    }).catch(function () { setStatus(t("loadFailed"), true); });
   }
 
   function editItem(item) {
@@ -654,13 +659,15 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
     if (capturing !== "panel") hkPanelEl.value = window.BZ.formatHotkey(s.hotkey_panel);
     if (capturing !== "last") hkLastEl.value = window.BZ.formatHotkey(s.hotkey_last);
     histEnabledEl.checked = !!s.history_enabled;
+    if (updateAutoEl) updateAutoEl.checked = s.update_check_enabled !== false;
+    renderUpdate();
     updateSidebarHints();
     updatePauseUI();
   }
 
   function refreshSettings() {
-    return invoke("get_settings").then(applySettings).catch(function (e) {
-      hkFail(t("settingsLoadFailed", { error: String(e) }));
+    return window.BZ.invokeRetry("get_settings").then(applySettings).catch(function () {
+      hkFail(t("settingsLoadFailed"));
     });
   }
 
@@ -744,6 +751,98 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
         });
     });
   }
+
+  /* ================= Tentang dan cek update ================= */
+
+  var appVersion = null;
+  var updateChecking = false;
+  var updateFailed = false;
+
+  function renderUpdate() {
+    if (appVersionEl) {
+      appVersionEl.textContent = appVersion
+        ? t("appVersion", { version: appVersion }) : "";
+    }
+    var available = !!(settings && settings.update_available);
+    if (openReleaseBtn) openReleaseBtn.hidden = !available;
+    if (checkUpdateBtn) checkUpdateBtn.disabled = updateChecking;
+    if (!updateStatusEl) return;
+    var text = "";
+    var isError = false;
+    if (updateChecking) {
+      text = t("checkingUpdate");
+    } else if (updateFailed) {
+      text = t("updateCheckFailed");
+      isError = true;
+    } else if (available) {
+      text = t("updateAvailable", {
+        version: settings.update_latest_version || "",
+      });
+    } else if (settings && settings.update_last_checked_at) {
+      text = t("updateUpToDate") + " " + t("updateLastChecked", {
+        time: window.BZ.relTime(settings.update_last_checked_at),
+      });
+    }
+    updateStatusEl.textContent = text;
+    updateStatusEl.className = "status" + (isError ? " error" : "");
+  }
+
+  function checkUpdate() {
+    if (updateChecking) return;
+    updateChecking = true;
+    updateFailed = false;
+    renderUpdate();
+    window.BZ.invokeRetry("check_update")
+      .then(function (status) {
+        if (settings && status) {
+          settings.update_last_checked_at = status.checked_at;
+          settings.update_latest_version = status.latest_version;
+          settings.update_available = !!status.update_available;
+        }
+      })
+      .catch(function () { updateFailed = true; })
+      .then(function () {
+        updateChecking = false;
+        renderUpdate();
+      });
+  }
+
+  if (checkUpdateBtn) checkUpdateBtn.addEventListener("click", checkUpdate);
+  if (openReleaseBtn) {
+    openReleaseBtn.addEventListener("click", function () {
+      invoke("open_release_page").catch(function (e) {
+        setStatusEl(updateStatusEl, String(e), true);
+      });
+    });
+  }
+  if (updateAutoEl) {
+    updateAutoEl.addEventListener("change", function () {
+      var enabled = updateAutoEl.checked;
+      invoke("set_update_check_enabled", { enabled: enabled })
+        .then(function (s) {
+          var wasStale = !s.update_last_checked_at ||
+            Math.floor(Date.now() / 1000) - s.update_last_checked_at >= 86400;
+          applySettings(s);
+          updateStatusEl.textContent =
+            enabled ? t("updateAutoOn") : t("updateAutoOff");
+          updateStatusEl.className = "status";
+          setTimeout(renderUpdate, 3000);
+          // Baru dinyalakan dan hasil terakhir sudah basi: cek
+          // sekarang, itu tindakan eksplisit pengguna.
+          if (enabled && wasStale) checkUpdate();
+        })
+        .catch(function (e) {
+          updateAutoEl.checked = !settings || settings.update_check_enabled !== false;
+          setStatusEl(updateStatusEl, String(e), true);
+        });
+    });
+  }
+  window.BZ.invokeRetry("get_app_info")
+    .then(function (info) {
+      appVersion = info && info.version;
+      renderUpdate();
+    })
+    .catch(function () {});
 
   /* ================= Halaman Riwayat ================= */
 
@@ -917,7 +1016,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
     var seq = ++histLoadSeq;
     var loadedUnpinned = histEntries.filter(function (h) { return !h.pinned; }).length;
     var limit = preserveLoaded ? Math.max(20, loadedUnpinned) : 20;
-    invoke("list_history", {
+    window.BZ.invokeRetry("list_history", {
       query: histSearchEl.value.trim() || null,
       limit: limit,
       offset: 0,
@@ -940,7 +1039,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
       })
       .catch(function (e) {
         if (seq !== histLoadSeq) return;
-        histFail(e);
+        setStatusEl(histStatusEl, t("loadFailed"), true);
       });
   }
 
@@ -1178,7 +1277,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
     load();
     if (currentPage === "history") loadHistory(true);
     // Sinkronkan status jeda/hotkey yang mungkin berubah dari panel.
-    invoke("get_settings").then(applySettings).catch(function () {});
+    window.BZ.invokeRetry("get_settings").then(applySettings).catch(function () {});
   });
   load();
   refreshSettings();

@@ -12,6 +12,7 @@ mod db;
 mod i18n;
 mod macros;
 mod paste;
+mod update;
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -84,6 +85,16 @@ pub struct Settings {
     pub theme: String,
     /// Urutan templat: "name", "last_used", atau "last_updated".
     pub template_order: String,
+    /// Cek update otomatis sekali sehari saat aplikasi dibuka.
+    /// Bawaan nyala; mati berarti nol permintaan jaringan kecuali
+    /// tombol cek manual di Pengaturan.
+    pub update_check_enabled: bool,
+    /// Kapan update terakhir berhasil dicek (epoch detik).
+    pub update_last_checked_at: Option<i64>,
+    /// Versi rilis terbaru dari cek terakhir yang berhasil.
+    pub update_latest_version: Option<String>,
+    /// Ada versi lebih baru dari yang sedang jalan.
+    pub update_available: bool,
     /// Key cabang tree yang tertutup ("folder:3", "none",
     /// "pinned", "history"). Berbagi antara panel dan jendela
     /// utama supaya keadaan buka-tutupnya sama di dua tempat.
@@ -105,6 +116,10 @@ impl Default for Settings {
             language: "id".to_string(),
             theme: "dark".to_string(),
             template_order: "name".to_string(),
+            update_check_enabled: true,
+            update_last_checked_at: None,
+            update_latest_version: None,
+            update_available: false,
             tree_closed: Vec::new(),
         }
     }
@@ -191,6 +206,17 @@ fn load_settings(database: &db::Db) -> Settings {
         )
         .as_setting()
         .to_string(),
+        // Bawaan nyala: hanya "0" yang mematikannya.
+        update_check_enabled: db::get_setting(database, "update_check_enabled").as_deref()
+            != Some("0"),
+        update_last_checked_at: db::get_setting(database, "update_last_checked_at")
+            .and_then(|value| value.parse::<i64>().ok())
+            .filter(|value| *value > 0),
+        update_latest_version: db::get_setting(database, "update_latest_version")
+            .filter(|value| update::release_url_for(value).is_some()),
+        update_available: db::get_setting(database, "update_latest_version")
+            .map(|latest| update::is_newer(&latest, env!("CARGO_PKG_VERSION")))
+            .unwrap_or(false),
         tree_closed: parse_tree_closed(
             db::get_setting(database, "tree_closed").as_deref().unwrap_or(""),
         ),
@@ -964,6 +990,98 @@ fn set_template_order(state: tauri::State<'_, AppState>, order: String) -> Setti
     load_settings(&db)
 }
 
+/// Nama dan versi aplikasi yang sedang jalan, dari paket aplikasi
+/// sendiri supaya tidak pernah basi.
+#[derive(Debug, Clone, Serialize)]
+pub struct AppInfo {
+    pub name: String,
+    pub version: String,
+}
+
+#[tauri::command]
+fn get_app_info(app: AppHandle) -> AppInfo {
+    let info = app.package_info();
+    AppInfo {
+        name: info.name.clone(),
+        version: info.version.to_string(),
+    }
+}
+
+/// Sakelar cek update otomatis. Tersimpan; mati berarti nol
+/// permintaan jaringan kecuali tombol cek manual.
+#[tauri::command]
+fn set_update_check_enabled(state: tauri::State<'_, AppState>, enabled: bool) -> Settings {
+    let db = lock_db(&state);
+    let _ = db::set_setting(
+        &db,
+        "update_check_enabled",
+        if enabled { "1" } else { "0" },
+    );
+    load_settings(&db)
+}
+
+/// Simpan hasil cek update yang berhasil supaya Pengaturan langsung
+/// menampilkan keadaan terakhir tanpa memeriksa lagi.
+fn store_update_status(database: &db::Db, status: &update::UpdateStatus) {
+    let _ = db::set_setting(
+        database,
+        "update_last_checked_at",
+        &status.checked_at.to_string(),
+    );
+    let _ = db::set_setting(database, "update_latest_version", &status.latest_version);
+}
+
+/// Cek rilis terbaru sekarang (tombol manual). Jaringan jalan di
+/// thread blocking supaya antarmuka tidak membeku; gagal memberi
+/// pesan manusiawi, bukan teks teknis.
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<update::UpdateStatus, String> {
+    let current = app.package_info().version.to_string();
+    let status = tauri::async_runtime::spawn_blocking(move || update::fetch_latest(&current))
+        .await
+        .map_err(|_| {
+            i18n::tr(
+                "Update tidak bisa dicek sekarang. Coba lagi nanti.",
+                "Updates could not be checked right now. Try again later.",
+            )
+            .to_string()
+        })?
+        .map_err(|_| {
+            i18n::tr(
+                "Update tidak bisa dicek. Periksa koneksi internet lalu coba lagi.",
+                "Updates could not be checked. Check your internet connection and try again.",
+            )
+            .to_string()
+        })?;
+    if let Some(state) = app.try_state::<AppState>() {
+        let db = lock_db(&state);
+        store_update_status(&db, &status);
+    }
+    Ok(status)
+}
+
+/// Buka halaman rilis versi terbaru yang tersimpan. URL selalu
+/// bentuk tetap repo ini dari versi terverifikasi, tidak pernah
+/// URL sembarang dari jaringan atau antarmuka.
+#[tauri::command]
+fn open_release_page(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let latest = {
+        let db = lock_db(&state);
+        db::get_setting(&db, "update_latest_version")
+    };
+    let url = latest
+        .as_deref()
+        .and_then(update::release_url_for)
+        .ok_or_else(|| {
+            i18n::tr(
+                "Belum ada hasil cek update. Tekan Cek update dulu.",
+                "No update check result yet. Press Check for updates first.",
+            )
+            .to_string()
+        })?;
+    paste::open_url(&url)
+}
+
 fn try_register(app: &AppHandle, shortcut: Shortcut) -> Result<(), String> {
     app.global_shortcut()
         .register(shortcut)
@@ -1650,6 +1768,10 @@ pub fn run() {
             set_language,
             set_theme,
             set_template_order,
+            get_app_info,
+            set_update_check_enabled,
+            check_update,
+            open_release_page,
             list_history,
             get_history_preview,
             paste_history,
@@ -1750,6 +1872,27 @@ pub fn run() {
             build_tray(app.handle())?;
             clipboard::start_clipboard_watcher(app.handle().clone());
 
+            // Cek update otomatis: hanya bila sakelar nyala dan cek
+            // terakhir sudah lewat sehari. Jalan di thread sendiri,
+            // gagal diam, hasil hanya tampil di Pengaturan dan tidak
+            // mengganggu panel.
+            if update::should_auto_check(
+                settings.update_check_enabled,
+                settings.update_last_checked_at,
+                update::now_epoch(),
+            ) {
+                let handle = app.handle().clone();
+                let current = app.package_info().version.to_string();
+                std::thread::spawn(move || {
+                    if let Ok(status) = update::fetch_latest(&current) {
+                        if let Some(state) = handle.try_state::<AppState>() {
+                            let db = lock_db(&state);
+                            store_update_status(&db, &status);
+                        }
+                    }
+                });
+            }
+
             if first_run {
                 show_main(app.handle());
             }
@@ -1834,6 +1977,11 @@ mod tests {
         assert_eq!(settings.language, "id");
         assert_eq!(settings.theme, "dark");
         assert_eq!(settings.template_order, "name");
+        // Cek update otomatis bawaan nyala, belum pernah dicek.
+        assert!(settings.update_check_enabled);
+        assert_eq!(settings.update_last_checked_at, None);
+        assert_eq!(settings.update_latest_version, None);
+        assert!(!settings.update_available);
 
         db::set_setting(&database, "panel_width", "900").expect("lebar panel");
         db::set_setting(&database, "panel_height", "100").expect("tinggi panel");
@@ -1846,6 +1994,9 @@ mod tests {
         db::set_setting(&database, "language", "en").expect("bahasa");
         db::set_setting(&database, "theme", "system").expect("tema");
         db::set_setting(&database, "template_order", "last_used").expect("urutan");
+        db::set_setting(&database, "update_check_enabled", "0").expect("update mati");
+        db::set_setting(&database, "update_last_checked_at", "1800000000").expect("cek terakhir");
+        db::set_setting(&database, "update_latest_version", "99.0.0").expect("versi terbaru");
 
         let settings = load_settings(&database);
         assert_eq!(settings.panel_width, 900.0);
@@ -1862,6 +2013,10 @@ mod tests {
         assert_eq!(settings.language, "en");
         assert_eq!(settings.theme, "system");
         assert_eq!(settings.template_order, "last_used");
+        assert!(!settings.update_check_enabled);
+        assert_eq!(settings.update_last_checked_at, Some(1800000000));
+        assert_eq!(settings.update_latest_version.as_deref(), Some("99.0.0"));
+        assert!(settings.update_available);
         // Nilai tema rusak kembali ke gelap.
         assert_eq!(normalize_theme(Some("ungu")), "dark");
         assert_eq!(normalize_theme(None), "dark");

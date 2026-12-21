@@ -22,6 +22,27 @@ if (bzThemeMedia && bzThemeMedia.addEventListener) {
 }
 bzApplyTheme();
 
+// Lomba hidup aplikasi: jendela bisa meminta data sebelum Rust
+// selesai mendaftarkan state-nya, dan Tauri menolak dengan pesan
+// state not managed. Itu keadaan sesaat yang beres sendiri, jadi
+// permintaan awal dicoba lagi diam-diam beberapa kali. Error lain
+// langsung diteruskan tanpa coba lagi.
+function bzIsStateNotReady(error) {
+  return String(error).indexOf("state not managed") >= 0;
+}
+function bzRetryInvoke(invokeFn, cmd, args, delays) {
+  var waits = delays || [100, 200, 400, 800, 1600];
+  function attempt(index) {
+    return invokeFn(cmd, args).catch(function (error) {
+      if (!bzIsStateNotReady(error) || index >= waits.length) throw error;
+      return new Promise(function (resolve) {
+        setTimeout(resolve, waits[index]);
+      }).then(function () { return attempt(index + 1); });
+    });
+  }
+  return attempt(0);
+}
+
 window.BZ = {
   t: window.BZI18N.t,
   setTheme(value) {
@@ -34,6 +55,10 @@ window.BZ = {
   language: window.BZI18N.language,
   invoke(cmd, args) {
     return window.__TAURI_INTERNALS__.invoke(cmd, args || {});
+  },
+  // Untuk pemuatan awal yang bisa kena lomba state belum siap.
+  invokeRetry(cmd, args) {
+    return bzRetryInvoke(window.BZ.invoke, cmd, args || {});
   },
 
   // Waktu relatif singkat dari epoch detik.

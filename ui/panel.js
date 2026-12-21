@@ -552,9 +552,9 @@
     searching = !!query;
     historyHasMore = false;
     historyNextOffset = 0;
-    var jobs = [invoke("list_folders"), invoke("list_items", { query: query })];
+    var jobs = [window.BZ.invokeRetry("list_folders"), window.BZ.invokeRetry("list_items", { query: query })];
     if (historyEnabled()) {
-      jobs.push(invoke("list_history", { query: query, limit: 20, offset: 0 }));
+      jobs.push(window.BZ.invokeRetry("list_history", { query: query, limit: 20, offset: 0 }));
     } else {
       jobs.push(Promise.resolve(null));
     }
@@ -571,9 +571,9 @@
         rebuildEntries(null);
         render();
       })
-      .catch(function (e) {
+      .catch(function () {
         if (seq !== loadSeq) return;
-        showMessage(String(e));
+        showMessage(t("loadFailed"));
       });
   }
 
@@ -597,21 +597,21 @@
   }
 
   function refreshOnShow() {
-    invoke("take_pending_message")
+    window.BZ.invokeRetry("take_pending_message")
       .then(function (msg) {
         showMessage(msg || "");
       })
       .catch(function () {});
     qEl.value = "";
     // Setting dulu (lebar daftar, status riwayat), baru daftar.
-    invoke("get_settings")
+    window.BZ.invokeRetry("get_settings")
       .then(applySettings)
       .catch(function () { updatePauseBtn(); })
       .then(function () {
         load();
         // Hotkey item terakhir menitipkan templat List/Open untuk
         // dipilih/dikonfirmasi di panel.
-        return invoke("take_pending_macro_item").then(function (itemId) {
+        return window.BZ.invokeRetry("take_pending_macro_item").then(function (itemId) {
           if (itemId !== null && itemId !== undefined) {
             startMacroFlow(itemId, "paste");
           }

@@ -568,6 +568,7 @@ body.dragging-divider { cursor: ew-resize; user-select: none; }
 .settings-block .actions { margin-top: 14px; }
 .settings-note { color: var(--muted); font-size: var(--fs-sm); line-height: 1.65; margin: 12px 0 0; }
 .settings-note.inline { margin: 0; }
+#app-version { color: var(--text); font-size: var(--fs-base); font-weight: 600; }
 .hotkey-input { max-width: 280px; cursor: pointer; }
 .hotkey-input.capturing { border-color: var(--accent); color: var(--accent); }
 

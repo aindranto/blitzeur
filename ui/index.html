@@ -167,6 +167,21 @@ Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.</p>
           <p class="settings-note" data-i18n="historySettingsNote">Riwayat tersimpan lokal di laptop ini dan tidak dikirim ke mana pun. Gambar di atas 10 MB tidak dicatat. Batasnya 200 teks dan 50 gambar; yang paling lama terhapus otomatis, kecuali yang disematkan. Jeda menghentikan pencatatan sementara tanpa menghapus riwayat yang sudah ada.</p>
           <p id="settings-status" class="status" role="status" aria-live="polite"></p>
         </section>
+
+        <section class="settings-block">
+          <h3 data-i18n="aboutHeading">Tentang</h3>
+          <p id="app-version" class="settings-note"></p>
+          <label class="check">
+            <input id="update-auto" type="checkbox" checked>
+            <span data-i18n="updateAuto">Cek update otomatis</span>
+          </label>
+          <p class="settings-note" data-i18n="updateNote">Sekali sehari saat aplikasi dibuka, Blitzeur memeriksa rilis terbaru di GitHub. Hanya data rilis publik yang diminta, tidak ada data templat atau riwayat yang dikirim. Matikan sakelar ini dan tidak ada permintaan jaringan sama sekali, kecuali tombol Cek update ditekan sendiri. Update tidak pernah diunduh atau dipasang otomatis.</p>
+          <div class="actions">
+            <button id="check-update" type="button" data-i18n="checkUpdate">Cek update</button>
+            <button id="open-release" type="button" class="primary" data-i18n="openRelease" hidden>Buka halaman rilis</button>
+          </div>
+          <p id="update-status" class="status" role="status" aria-live="polite"></p>
+        </section>
       </div>
     </div>
   </div>
