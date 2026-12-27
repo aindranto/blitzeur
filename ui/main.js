@@ -63,6 +63,7 @@
   var editorDirtyEl = document.getElementById("editor-dirty");
   var histStateEl = document.getElementById("hist-state");
   var settingsStatusEl = document.getElementById("settings-status");
+  var privacyStatusEl = document.getElementById("privacy-status");
 
   var folders = [];
   var items = [];
@@ -474,7 +475,9 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
         })
         .catch(function () {
           if (token !== macroPreviewToken) return;
-          macroPreviewEl.textContent = bodyEl.value;
+          macroPreviewEl.textContent = t("previewFailed");
+          macroWarningEl.hidden = true;
+          macroWarningEl.textContent = "";
         });
     }, 150);
   }
@@ -665,7 +668,12 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
     var enabled = !!(settings && settings.history_enabled);
     var paused = !!(settings && settings.history_paused);
     [histPauseBtn, histPauseSettingsBtn].forEach(function (btn) {
-      if (!enabled) {
+      if (settings && settings.history_privacy_notice_pending) {
+        btn.textContent = t("historyWaiting");
+        btn.disabled = true;
+        btn.className = "paused";
+        btn.title = t("recordingWaitingPrivacy");
+      } else if (!enabled) {
         btn.textContent = t("historyOff");
         btn.disabled = true;
         btn.className = "";
@@ -679,11 +687,13 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
           : t("pauseTitle");
       }
     });
-    histStateEl.textContent = !enabled
-      ? t("recordingOff")
-      : paused
-        ? t("recordingPaused")
-        : t("recordingRunning");
+    histStateEl.textContent = settings && settings.history_privacy_notice_pending
+      ? t("recordingWaitingPrivacy")
+      : !enabled
+        ? t("recordingOff")
+        : paused
+          ? t("recordingPaused")
+          : t("recordingRunning");
   }
 
   function applySettings(s) {
@@ -727,6 +737,8 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
   function refreshSettings() {
     return window.BZ.invokeRetry("get_settings").then(applySettings).catch(function () {
       hkFail(t("settingsLoadFailed"));
+      setStatusEl(settingsStatusEl, t("settingsLoadFailed"), true);
+      setStatus(t("settingsLoadFailed"), true);
     });
   }
 
@@ -768,7 +780,10 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
     document.getElementById(pair[0]).addEventListener("click", function () {
       invoke("ack_history_privacy", { action: pair[1] })
         .then(applySettings)
-        .catch(settingsFail);
+        .catch(function (e) {
+          if (privacyStatusEl) setStatusEl(privacyStatusEl, window.BZ.friendlyError(e), true);
+          settingsFail(e);
+        });
     });
   });
 
@@ -1242,13 +1257,16 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
       armConfirm("clear", btn, "confirmClear");
       return;
     }
+    var statusTarget = btn === histClearSettingsBtn ? settingsStatusEl : histStatusEl;
     invoke("clear_history")
       .then(function () {
         selectedHistId = null;
-        setStatusEl(histStatusEl, t("historyCleared"));
+        setStatusEl(statusTarget, t("historyCleared"));
         loadHistory(true);
       })
-      .catch(histFail);
+      .catch(function (e) {
+        setStatusEl(statusTarget, window.BZ.friendlyError(e), true);
+      });
   }
   [histClearBtn, histClearTopBtn, histClearSettingsBtn].forEach(function (btn) {
     btn.addEventListener("click", function () { clearHistoryClicked(btn); });

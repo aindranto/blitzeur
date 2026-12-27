@@ -1645,15 +1645,27 @@ fn panel_tray_label(app: &AppHandle) -> String {
 }
 
 fn history_tray_label(app: &AppHandle) -> String {
-    let (enabled, paused) = app
+    let (enabled, paused, notice_pending) = app
         .try_state::<AppState>()
         .map(|state| {
             let db = lock_db(&state);
             let settings = load_settings(&db);
-            (settings.history_enabled, settings.history_paused)
+            (
+                settings.history_enabled,
+                settings.history_paused,
+                settings.history_privacy_notice_pending,
+            )
         })
-        .unwrap_or((false, false));
-    if !enabled {
+        .unwrap_or((false, false, false));
+    if notice_pending {
+        // Banner belum dijawab: pencatat ditahan, tray tidak boleh
+        // bilang mencatat.
+        i18n::tr(
+            "Riwayat clipboard: menunggu pilihan privasi, belum mencatat",
+            "Clipboard history: waiting for privacy choice, not recording",
+        )
+        .to_string()
+    } else if !enabled {
         i18n::tr("Riwayat clipboard: mati", "Clipboard history: off").to_string()
     } else if paused {
         i18n::tr("Riwayat clipboard: dijeda", "Clipboard history: paused").to_string()

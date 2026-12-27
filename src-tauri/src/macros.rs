@@ -575,6 +575,14 @@ struct Expander<'a> {
 }
 
 impl<'a> Expander<'a> {
+    fn preview_placeholder(&self, name: &str) -> String {
+        if self.ctx.language.is_english() {
+            format!("[unknown macro: {name}]")
+        } else {
+            format!("[makro tidak dikenal: {name}]")
+        }
+    }
+
     fn mark_unknown(&mut self, name: &str) {
         let name = name.to_string();
         if !self.unknown.contains(&name) {
@@ -649,7 +657,12 @@ impl<'a> Expander<'a> {
         match classify(call.name) {
             MacroKind::Unknown => {
                 self.mark_unknown(call.name);
-                self.push_text(segments, call.raw);
+                if self.preview_mode {
+                    let text = self.preview_placeholder(call.name);
+                    self.push_text(segments, &text);
+                } else {
+                    self.push_text(segments, call.raw);
+                }
             }
             MacroKind::ExTime => {
                 let text = format_extime(call.body, self.ctx.now, self.ctx.tz_offset_minutes, self.ctx.language);
@@ -658,7 +671,16 @@ impl<'a> Expander<'a> {
             MacroKind::Remark => {}
             MacroKind::Env => {
                 let value = std::env::var(call.body.trim()).unwrap_or_default();
-                self.push_text(segments, &value);
+                if value.is_empty() && self.preview_mode {
+                    let text = if self.ctx.language.is_english() {
+                        format!("[empty: {}]", call.body.trim())
+                    } else {
+                        format!("[kosong: {}]", call.body.trim())
+                    };
+                    self.push_text(segments, &text);
+                } else {
+                    self.push_text(segments, &value);
+                }
             }
             MacroKind::Clip => {
                 let arg = call.body.trim();
@@ -674,11 +696,24 @@ impl<'a> Expander<'a> {
                             .unwrap_or_default(),
                         _ => {
                             self.mark_unknown(call.name);
-                            String::new()
+                            if self.preview_mode {
+                                self.preview_placeholder(call.name)
+                            } else {
+                                String::new()
+                            }
                         }
                     }
                 };
-                self.push_text(segments, &value);
+                if value.is_empty() && self.preview_mode {
+                    let text = if self.ctx.language.is_english() {
+                        "[clipboard empty]".to_string()
+                    } else {
+                        "[clipboard kosong]".to_string()
+                    };
+                    self.push_text(segments, &text);
+                } else {
+                    self.push_text(segments, &value);
+                }
             }
             MacroKind::RandomNumber => {
                 let parts: Vec<&str> = call.body.split(',').collect();
@@ -701,7 +736,12 @@ impl<'a> Expander<'a> {
                     }
                     None => {
                         self.mark_unknown(call.name);
-                        self.push_text(segments, call.raw);
+                        if self.preview_mode {
+                            let text = self.preview_placeholder(call.name);
+                            self.push_text(segments, &text);
+                        } else {
+                            self.push_text(segments, call.raw);
+                        }
                     }
                 }
             }
@@ -1255,6 +1295,11 @@ mod tests {
         let p = preview("%Open(https://example.com)%", &ctx());
         assert_eq!(p.text, "[Buka: https://example.com]");
         assert_eq!(p.open_targets, vec!["https://example.com".to_string()]);
+
+        let p = preview("Halo %Foo(bar)% %RandomNumber(x)%", &ctx());
+        assert!(!p.text.contains("%Foo"));
+        assert!(p.text.contains("[makro tidak dikenal: Foo]"));
+        assert_eq!(p.unknown.len(), 2);
 
         assert!(needs_interaction("%List(\na\n)%"));
         assert!(needs_interaction("%Open(x)%"));

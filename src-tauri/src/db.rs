@@ -522,12 +522,28 @@ pub fn delete_item(db: &Db, id: i64) -> Result<(), String> {
 /// Bersihkan byte lama sesudah penghapusan: secure_delete menimpa
 /// halaman bebas, checkpoint TRUNCATE mengosongkan WAL, VACUUM
 /// membangun ulang berkas. Galat diteruskan, tidak ditelan.
+fn wal_checkpoint_truncate(db: &Db) -> Result<(), String> {
+    let (busy, _, _): (i64, i64, i64) = db
+        .conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .map_err(|e| e.to_string())?;
+    if busy != 0 {
+        return Err(tr(
+            "Data lokal sedang dipakai, pembersihan belum tuntas. Coba lagi sebentar.",
+            "Local data is in use, cleanup did not finish. Try again in a moment.",
+        )
+        .to_string());
+    }
+    Ok(())
+}
+
 pub fn purge_deleted_bytes(db: &Db) -> Result<(), String> {
     db.conn.execute_batch("PRAGMA secure_delete = ON;").map_err(|e| e.to_string())?;
-    let _: (i64, i64, i64) = db.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(|e| e.to_string())?;
+    wal_checkpoint_truncate(db)?;
     db.conn.execute_batch("VACUUM;").map_err(|e| e.to_string())?;
-    let _: (i64, i64, i64) = db.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(|e| e.to_string())?;
-    Ok(())
+    wal_checkpoint_truncate(db)
 }
 
 pub fn save_folder(db: &Db, id: Option<i64>, name: &str) -> Result<i64, String> {
@@ -781,6 +797,10 @@ fn evict_history(db: &Db, kind: &str, max: i64) -> Result<(), String> {
                 params![kind, excess],
             )
             .map_err(|e| e.to_string())?;
+        // Entri lama yang terbuang otomatis: kosongkan WAL supaya
+        // isinya tidak tertinggal; VACUUM penuh hanya saat hapus
+        // manual, terlalu berat untuk tiap pencatatan.
+        wal_checkpoint_truncate(db)?;
     }
     Ok(())
 }

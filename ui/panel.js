@@ -75,6 +75,13 @@
   }
 
   function updatePauseBtn() {
+    if (settings && settings.history_privacy_notice_pending) {
+      pauseBtn.textContent = t("historyWaiting");
+      pauseBtn.disabled = true;
+      pauseBtn.className = "paused";
+      pauseBtn.title = t("recordingWaitingPrivacy");
+      return;
+    }
     if (!historyEnabled()) {
       pauseBtn.textContent = t("historyOff");
       pauseBtn.disabled = true;
