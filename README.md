@@ -88,13 +88,14 @@ Urutan templat dijalankan berurutan: teks ditempel lewat clipboard, Print diketi
 
 ## Riwayat clipboard
 
-Blitzeur mencatat teks dan gambar yang kamu salin, termasuk screenshot misalnya dari Win+Shift+S, supaya bisa ditempel ulang dari panel. Pencatatan menyala sejak pertama kali jalan.
+Blitzeur bisa mencatat teks dan gambar yang kamu salin, termasuk screenshot misalnya dari Win+Shift+S, supaya bisa ditempel ulang dari panel. Untuk instalasi baru pencatatan mati secara bawaan dan hanya menyala bila kamu menyalakannya di Pengaturan. Pengguna lama tidak diubah diam-diam: Blitzeur menampilkan pilihan jeda, matikan, atau tetap menyala.
 
 - Batasnya 200 teks dan 50 gambar. Lewat batas itu, yang paling lama terhapus otomatis, kecuali item yang disematkan.
 - Daftar riwayat tampil 20 entri biasa dulu di panel dan jendela utama, termasuk saat mencari. Tombol **Muat lebih banyak** menambah 20 berikutnya sampai habis. Entri disematkan selalu tampil penuh di atas dan di luar hitungan 20.
 - Gambar di atas 10 MB tidak dicatat. File yang disalin dari Explorer juga tidak dicatat.
 - Di jendela utama ada halaman Riwayat untuk melihat, menyematkan, menghapus satu item, atau membersihkan yang tidak disematkan.
-- Tombol jeda ada di kaki panel, halaman Riwayat, dan Pengaturan. Mematikan pencatatan total ada di Pengaturan. Saat jeda atau mati, tidak ada yang dicatat.
+- Tombol jeda ada di kaki panel, halaman Riwayat, dan Pengaturan. Tombol bersihkan riwayat ada di halaman Riwayat dan Pengaturan; yang disematkan tetap tersimpan. Mematikan pencatatan total ada di Pengaturan. Saat jeda atau mati, tidak ada yang dicatat. Keadaan pencatatan juga tampil di menu dan tooltip tray.
+- Konten yang ditandai aplikasi sumber dengan penanda sensitif Windows (ExcludeClipboardContentFromMonitorProcessing, CanIncludeInClipboardHistory bernilai 0, atau CanUploadToCloudClipboard bernilai 0) tidak dicatat. Penanda bergantung aplikasi sumber, jadi bukan jaminan mutlak.
 - Menempel gambar dari riwayat: buka panel, pilih gambarnya (pratinjaunya tampil di samping), tekan Enter. Gambar ditulis ke clipboard lalu ditempel ke aplikasi tujuan, sama seperti menempel teks.
 - Riwayat hanya ada di komputer sendiri dan databasenya belum terenkripsi. Siapa pun yang bisa membuka folder data aplikasi bisa membaca isinya, jadi pakai jeda atau matikan pencatatan saat menyalin hal sensitif.
 
@@ -110,7 +111,7 @@ Sebelum panel dibuka, Blitzeur mencatat jendela yang sedang aktif. Saat Enter di
 
 Antarmuka tersedia dalam Bahasa Indonesia dan English. Ganti di Pengaturan jendela utama; berlaku langsung di panel, jendela utama, menu tray, pesan, dan nama hari/bulan makro `%ExTime%`. Bawaan pertama kali Bahasa Indonesia.
 
-## Keterbatasan v0.5
+## Keterbatasan v0.9
 
 - Belum ada singkatan otomatis, teks berformat (RTF), kamus substitusi, atau impor data dari aplikasi lain.
 - Riwayat hanya mencatat teks dan gambar. File dari Explorer tidak dicatat, dan gambar di atas 10 MB dilewati.
@@ -265,6 +266,10 @@ Blitzeur records text and images you copy, including screenshots such as from Wi
 - Pasting an image from history: open the panel, choose the image (its preview shows beside the list), press Enter. The image is written to the clipboard and pasted into the target app, just like pasting text.
 - History exists only on your own computer and its database is not encrypted yet. Anyone who can open the app data folder can read its contents, so use pause or turn recording off when copying sensitive things.
 
+## Clipboard history privacy
+
+For new installs, history recording is off by default and only starts if you turn it on in Settings. Existing users are not changed silently: Blitzeur shows a choice to pause, turn off, or keep recording. Content marked sensitive by the source app with the Windows markers ExcludeClipboardContentFromMonitorProcessing, CanIncludeInClipboardHistory set to 0, or CanUploadToCloudClipboard set to 0 is not recorded; markers depend on the source app, so this is not an absolute guarantee. Pause and clear-history buttons are in the History page and Settings, pinned entries are kept when clearing, and the recording state shows in the tray menu and tooltip. The database is not encrypted.
+
 ## Hotkeys can be changed
 
 Ctrl+U for the panel and Ctrl+O for pasting the last item are the defaults. Both can be changed in the main window Settings: click the field, press the new key combination, then save. The combination must use a modifier such as Ctrl, Alt, Shift, or Win. If the new combination is already used by another app, saving fails with a clear message and the old hotkey keeps working. There is a button to restore the defaults.
@@ -277,7 +282,7 @@ The interface is available in Indonesian and English. Change it in the main wind
 
 Before the panel opens, Blitzeur records the active window. When Enter is pressed, the panel hides, focus returns to the target window, the item content is written to the clipboard, then Ctrl+V is sent. Afterwards the old clipboard is restored, whether it held text or an image, as long as no other app wrote to the clipboard in between. Blitzeur's own pastes are not recorded as new history. For macro templates, the old clipboard is read before the sequence starts, so `%Clip()%` takes the user's original clipboard.
 
-## Limitations of v0.5
+## Limitations of v0.9
 
 - No automatic abbreviations, formatted text (RTF), substitution dictionary, or import from other apps yet.
 - History only records text and images. Files from Explorer are not recorded, and images over 10 MB are skipped.

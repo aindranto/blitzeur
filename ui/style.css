@@ -816,3 +816,14 @@ body.dragging-divider { cursor: ew-resize; user-select: none; }
   font-size: var(--fs-md);
   padding: 10px 11px;
 }
+
+.privacy-notice {
+  margin: 14px 18px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-md, 10px);
+  background: var(--panel);
+}
+.privacy-notice h2 { margin: 0 0 6px; font-size: var(--fs-md); }
+.privacy-notice p { margin: 0 0 10px; color: var(--muted); line-height: 1.55; }
+.editor-dirty { margin: -6px 0 8px; color: var(--accent); font-size: var(--fs-sm); font-weight: 600; }

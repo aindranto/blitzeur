@@ -173,6 +173,7 @@ pub fn init(conn: &Connection) -> Result<(bool, bool), String> {
     migrate_drop_use_count(conn)?;
     let fts = init_fts(conn);
     let first_run = seed_if_needed(conn)?;
+    init_history_privacy(conn, first_run)?;
     Ok((fts, first_run))
 }
 
@@ -632,8 +633,33 @@ pub fn set_setting(db: &Db, key: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Siapkan pilihan privasi riwayat tanpa mengubah pengguna lama
+/// diam-diam. Instalasi baru mulai mati (opt-in). Database lama
+/// yang belum punya pilihan tetap seperti sebelumnya, tetapi
+/// ditandai perlu pemberitahuan pilihan jeda/matikan/tetap.
+fn init_history_privacy(conn: &Connection, first_run: bool) -> Result<(), String> {
+    let enabled: Option<String> = conn
+        .query_row("SELECT value FROM setting WHERE key = 'history_enabled'", [], |r| r.get(0))
+        .optional().map_err(|e| e.to_string())?.flatten();
+    if first_run && enabled.is_none() {
+        conn.execute("INSERT OR IGNORE INTO setting(key, value) VALUES ('history_enabled', '0')", [])
+            .map_err(|e| e.to_string())?;
+        conn.execute("INSERT OR IGNORE INTO setting(key, value) VALUES ('history_privacy_notice_seen', '1')", [])
+            .map_err(|e| e.to_string())?;
+    } else if enabled.is_none() {
+        conn.execute("INSERT OR IGNORE INTO setting(key, value) VALUES ('history_privacy_notice_seen', '0')", [])
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn history_privacy_notice_pending(db: &Db) -> bool {
+    get_setting(db, "history_privacy_notice_seen").as_deref() == Some("0")
+}
+
 /// Pencatatan riwayat aktif: menyala dan tidak sedang dijeda.
-/// Bawaan menyala, tidak dijeda.
+/// Instalasi baru menulis "0" saat seed. Nilai kosong hanya ada
+/// di database lama, yang memang sebelumnya menyala.
 pub fn history_recording_enabled(db: &Db) -> bool {
     let enabled = get_setting(db, "history_enabled").as_deref() != Some("0");
     let paused = get_setting(db, "history_paused").as_deref() == Some("1");
@@ -1184,12 +1210,31 @@ mod tests {
         // Tulis ulang menimpa, bukan menambah baris.
         set_setting(&db, "panel_width", "900").expect("timpa lebar");
         assert_eq!(get_setting(&db, "panel_width").as_deref(), Some("900"));
+        // Instalasi baru opt-in: mati sampai pengguna menyalakan.
+        assert!(!history_recording_enabled(&db));
+        assert!(!history_privacy_notice_pending(&db));
+        set_setting(&db, "history_enabled", "1").expect("nyalakan");
         assert!(history_recording_enabled(&db));
         set_setting(&db, "history_paused", "1").expect("jeda");
         assert!(!history_recording_enabled(&db));
         set_setting(&db, "history_paused", "0").expect("lanjut");
         set_setting(&db, "history_enabled", "0").expect("matikan");
         assert!(!history_recording_enabled(&db));
+    }
+
+    #[test]
+    fn legacy_history_stays_on_until_user_chooses() {
+        let conn = rusqlite::Connection::open_in_memory().expect("in-memory");
+        conn.execute_batch(
+            "CREATE TABLE folder (id INTEGER PRIMARY KEY, name TEXT, position INTEGER, created_at INTEGER, updated_at INTEGER);
+             CREATE TABLE item (id INTEGER PRIMARY KEY, folder_id INTEGER, name TEXT, body TEXT, pinned INTEGER, last_used_at INTEGER, created_at INTEGER, updated_at INTEGER, deleted_at INTEGER);
+             INSERT INTO item(name, body, pinned, created_at, updated_at) VALUES ('Lama', 'isi', 0, 1, 1);",
+        ).expect("database lama");
+        let (fts, first) = init(&conn).expect("init lama");
+        assert!(!first);
+        let db = Db { conn, fts };
+        assert!(history_recording_enabled(&db));
+        assert!(history_privacy_notice_pending(&db));
     }
 
     #[test]

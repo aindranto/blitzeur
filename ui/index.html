@@ -34,6 +34,15 @@ Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.</p>
     </aside>
 
     <div class="page-area">
+      <section id="privacy-notice" class="privacy-notice" hidden aria-labelledby="privacy-notice-title">
+        <h2 id="privacy-notice-title" data-i18n="privacyNoticeTitle">Riwayat clipboard sedang menyala</h2>
+        <p data-i18n="privacyNoticeBody">Pengaturan lama tidak diubah.</p>
+        <div class="actions">
+          <button id="privacy-pause" type="button" data-i18n="privacyPause">Jeda</button>
+          <button id="privacy-off" type="button" class="danger" data-i18n="privacyOff">Matikan</button>
+          <button id="privacy-keep" type="button" class="primary" data-i18n="privacyKeep">Tetap menyala</button>
+        </div>
+      </section>
       <!-- Halaman Templat -->
       <div id="page-templates" class="page page-templates">
         <section class="item-col">
@@ -46,6 +55,7 @@ Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.</p>
 
         <section class="editor">
           <h2 id="editor-title" data-i18n="newTemplate">Templat baru</h2>
+          <p id="editor-dirty" class="editor-dirty" role="status" hidden data-i18n="unsavedChanges">Belum tersimpan</p>
           <label for="f-name" data-i18n="nameLabel">Nama</label>
           <input id="f-name" type="text" data-i18n-placeholder="namePlaceholder" autocomplete="off">
           <label for="f-folder" data-i18n="folderLabel">Folder</label>
@@ -80,6 +90,7 @@ Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.</p>
           <div class="toolbar">
             <input id="hist-search" type="text" data-i18n-placeholder="searchHistoryPlaceholder" autocomplete="off" spellcheck="false">
             <button id="hist-pause" type="button" data-i18n="pauseRecording">Jeda pencatatan</button>
+            <button id="hist-clear-top" type="button" class="danger" data-i18n="clearHistory">Bersihkan riwayat</button>
           </div>
           <div id="hist-list" class="item-list"></div>
           <div class="hist-foot">
@@ -162,6 +173,7 @@ Menutup jendela ini menyembunyikan Blitzeur ke tray. Keluar lewat menu tray.</p>
           </label>
           <div class="actions">
             <button id="hist-pause-settings" type="button" data-i18n="pauseRecording">Jeda pencatatan</button>
+            <button id="hist-clear-settings" type="button" class="danger" data-i18n="clearHistory">Bersihkan riwayat</button>
             <span id="hist-state" class="settings-note inline"></span>
           </div>
           <p class="settings-note" data-i18n="historySettingsNote">Riwayat tersimpan lokal di laptop ini dan tidak dikirim ke mana pun. Gambar di atas 10 MB tidak dicatat. Batasnya 200 teks dan 50 gambar; yang paling lama terhapus otomatis, kecuali yang disematkan. Jeda menghentikan pencatatan sementara tanpa menghapus riwayat yang sudah ada.</p>

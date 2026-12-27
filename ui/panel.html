@@ -13,7 +13,7 @@
       <div class="panel-left" id="panel-left">
         <div class="panel-search">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path></svg>
-          <input id="q" type="text" data-i18n-placeholder="panelSearchPlaceholder" autocomplete="off" spellcheck="false" aria-controls="list">
+          <input id="q" type="text" data-i18n-placeholder="panelSearchPlaceholder" autocomplete="off" spellcheck="false" aria-controls="list" data-i18n-aria="panelSearchAria">
           <span class="key">Esc</span>
         </div>
         <div id="list" class="panel-list" role="listbox" tabindex="-1" data-i18n-aria="panelListAria"></div>
@@ -24,7 +24,7 @@
           <div id="preview-name" class="preview-name"></div>
           <div id="preview-meta" class="preview-meta"></div>
         </div>
-        <div id="preview" class="panel-preview"></div>
+        <div id="preview" class="panel-preview" aria-live="polite"></div>
       </div>
     </div>
     <div id="macro-prompt" class="macro-prompt" hidden>

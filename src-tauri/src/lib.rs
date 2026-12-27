@@ -71,7 +71,12 @@ pub(crate) struct AppState {
     hotkeys: Mutex<(Shortcut, Shortcut)>,
     /// Item menu tray (buka, panel, keluar), untuk memperbarui
     /// label hotkey dan bahasa.
-    tray_items: Mutex<Option<(MenuItem<tauri::Wry>, MenuItem<tauri::Wry>, MenuItem<tauri::Wry>)>>,
+    tray_items: Mutex<Option<(
+        MenuItem<tauri::Wry>,
+        MenuItem<tauri::Wry>,
+        MenuItem<tauri::Wry>,
+        MenuItem<tauri::Wry>,
+    )>>,
     /// Alur makro yang sedang menunggu pilihan List atau konfirmasi
     /// Open di panel. Konteksnya dibekukan di sini.
     pending_macro: Mutex<Option<PendingMacro>>,
@@ -111,6 +116,7 @@ pub struct Settings {
     pub hotkey_last: String,
     pub history_enabled: bool,
     pub history_paused: bool,
+    pub history_privacy_notice_pending: bool,
     /// Bahasa antarmuka: "id" atau "en".
     pub language: String,
     /// Tema antarmuka: "dark", "light", atau "system".
@@ -143,8 +149,9 @@ impl Default for Settings {
             panel_list_width: 340.0,
             hotkey_panel: "ctrl+u".to_string(),
             hotkey_last: "ctrl+o".to_string(),
-            history_enabled: true,
+            history_enabled: false,
             history_paused: false,
+            history_privacy_notice_pending: false,
             language: "id".to_string(),
             theme: "dark".to_string(),
             template_order: "name".to_string(),
@@ -231,6 +238,7 @@ fn load_settings(database: &db::Db) -> Settings {
         hotkey_last: get_hotkey("hotkey_last", &defaults.hotkey_last),
         history_enabled: db::get_setting(database, "history_enabled").as_deref() != Some("0"),
         history_paused: db::get_setting(database, "history_paused").as_deref() == Some("1"),
+        history_privacy_notice_pending: db::history_privacy_notice_pending(database),
         language: language.as_setting().to_string(),
         theme: normalize_theme(db::get_setting(database, "theme").as_deref()),
         template_order: db::TemplateOrder::from_setting(
@@ -974,15 +982,52 @@ fn save_tree_closed(state: tauri::State<'_, AppState>, keys: Vec<String>) {
 }
 
 #[tauri::command]
-fn set_history_enabled(state: tauri::State<'_, AppState>, enabled: bool) {
+fn set_history_enabled(app: AppHandle, state: tauri::State<'_, AppState>, enabled: bool) {
+    {
+        let db = lock_db(&state);
+        let _ = db::set_setting(&db, "history_enabled", if enabled { "1" } else { "0" });
+        let _ = db::set_setting(&db, "history_privacy_notice_seen", "1");
+    }
+    update_tray_labels(&app);
+}
+
+/// Pilihan pengguna lama sesudah pemberitahuan privasi:
+/// "keep", "pause", atau "off". Keadaan tidak diubah sebelum ini.
+#[tauri::command]
+fn ack_history_privacy(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    action: String,
+) -> Settings {
+    {
+        let db = lock_db(&state);
+        match action.as_str() {
+            "pause" => {
+                let _ = db::set_setting(&db, "history_enabled", "1");
+                let _ = db::set_setting(&db, "history_paused", "1");
+            }
+            "off" => {
+                let _ = db::set_setting(&db, "history_enabled", "0");
+            }
+            _ => {
+                let _ = db::set_setting(&db, "history_enabled", "1");
+                let _ = db::set_setting(&db, "history_paused", "0");
+            }
+        }
+        let _ = db::set_setting(&db, "history_privacy_notice_seen", "1");
+    }
+    update_tray_labels(&app);
     let db = lock_db(&state);
-    let _ = db::set_setting(&db, "history_enabled", if enabled { "1" } else { "0" });
+    load_settings(&db)
 }
 
 #[tauri::command]
-fn set_history_paused(state: tauri::State<'_, AppState>, paused: bool) {
-    let db = lock_db(&state);
-    let _ = db::set_setting(&db, "history_paused", if paused { "1" } else { "0" });
+fn set_history_paused(app: AppHandle, state: tauri::State<'_, AppState>, paused: bool) {
+    {
+        let db = lock_db(&state);
+        let _ = db::set_setting(&db, "history_paused", if paused { "1" } else { "0" });
+    }
+    update_tray_labels(&app);
 }
 
 /// Ganti bahasa antarmuka. Tersimpan, berlaku langsung: menu tray
@@ -1594,32 +1639,59 @@ fn panel_tray_label(app: &AppHandle) -> String {
     format!("{} ({label})", i18n::tr("Panel cepat", "Quick panel"))
 }
 
+fn history_tray_label(app: &AppHandle) -> String {
+    let (enabled, paused) = app
+        .try_state::<AppState>()
+        .map(|state| {
+            let db = lock_db(&state);
+            let settings = load_settings(&db);
+            (settings.history_enabled, settings.history_paused)
+        })
+        .unwrap_or((false, false));
+    if !enabled {
+        i18n::tr("Riwayat clipboard: mati", "Clipboard history: off").to_string()
+    } else if paused {
+        i18n::tr("Riwayat clipboard: dijeda", "Clipboard history: paused").to_string()
+    } else {
+        i18n::tr("Riwayat clipboard: mencatat", "Clipboard history: recording").to_string()
+    }
+}
+
 fn update_tray_labels(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         let items = state
             .tray_items
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if let Some((open_item, panel_item, quit_item)) = items.as_ref() {
+        if let Some((open_item, panel_item, history_item, quit_item)) = items.as_ref() {
             let _ = open_item.set_text(i18n::tr("Buka Blitzeur", "Open Blitzeur"));
             let _ = panel_item.set_text(panel_tray_label(app));
+            let _ = history_item.set_text(history_tray_label(app));
             let _ = quit_item.set_text(i18n::tr("Keluar", "Quit"));
         }
+    }
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let _ = tray.set_tooltip(Some(&format!(
+            "Blitzeur · {}",
+            history_tray_label(app)
+        )));
     }
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "tray-open", i18n::tr("Buka Blitzeur", "Open Blitzeur"), true, None::<&str>)?;
     let panel_item = MenuItem::with_id(app, "tray-panel", panel_tray_label(app), true, None::<&str>)?;
+    let history_item = MenuItem::with_id(app, "tray-history", history_tray_label(app), false, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "tray-quit", i18n::tr("Keluar", "Quit"), true, None::<&str>)?;
     let menu = MenuBuilder::new(app)
         .item(&open_item)
         .item(&panel_item)
+        .item(&history_item)
         .separator()
         .item(&quit_item)
         .build()?;
     let mut builder = TrayIconBuilder::with_id("main-tray")
-        .tooltip("Blitzeur")
+        .tooltip(format!("Blitzeur · {}", history_tray_label(app)))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
@@ -1647,7 +1719,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         *state
             .tray_items
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some((open_item, panel_item, quit_item));
+            .unwrap_or_else(|e| e.into_inner()) = Some((open_item, panel_item, history_item, quit_item));
     }
     Ok(())
 }
@@ -1851,6 +1923,7 @@ pub fn run() {
             reset_hotkeys,
             set_history_enabled,
             set_history_paused,
+            ack_history_privacy,
             set_language,
             set_theme,
             set_template_order,
@@ -2065,8 +2138,10 @@ mod tests {
         assert_eq!(settings.panel_list_width, 340.0);
         assert_eq!(settings.hotkey_panel, "ctrl+u");
         assert_eq!(settings.hotkey_last, "ctrl+o");
-        assert!(settings.history_enabled);
+        // Instalasi baru: riwayat mati sampai pengguna menyalakan.
+        assert!(!settings.history_enabled);
         assert!(!settings.history_paused);
+        assert!(!settings.history_privacy_notice_pending);
         assert_eq!(settings.language, "id");
         assert_eq!(settings.theme, "dark");
         assert_eq!(settings.template_order, "name");

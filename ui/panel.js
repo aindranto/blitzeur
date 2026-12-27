@@ -47,6 +47,7 @@
   var lastMouseY = null;
   var debounce = null;
   var loadSeq = 0;
+  var listLoading = true;
 
   // Pratinjau riwayat diambil async; token memastikan respons lama
   // tidak menimpa pilihan yang lebih baru.
@@ -516,7 +517,7 @@
         previewEl.innerHTML = "";
         var err = document.createElement("div");
         err.className = "preview-note";
-        err.textContent = String(e);
+        err.textContent = window.BZ.friendlyError(e);
         previewEl.appendChild(err);
       });
     }, 70);
@@ -548,6 +549,17 @@
 
   function load() {
     var seq = ++loadSeq;
+    listLoading = true;
+    listEl.setAttribute("aria-busy", "true");
+    previewKey = null;
+    previewToken++;
+    previewNameEl.textContent = "";
+    previewMetaEl.textContent = "";
+    previewEl.innerHTML = "";
+    var loading = document.createElement("div");
+    loading.className = "preview-note";
+    loading.textContent = t("loadingList");
+    previewEl.appendChild(loading);
     var query = qEl.value.trim() || null;
     searching = !!query;
     historyHasMore = false;
@@ -568,11 +580,17 @@
         historyHasMore = !!page.has_more;
         historyNextOffset = page.next_offset || 0;
         previewCache = {};
+        listLoading = false;
+        listEl.removeAttribute("aria-busy");
         rebuildEntries(null);
         render();
       })
       .catch(function () {
         if (seq !== loadSeq) return;
+        listLoading = false;
+        listEl.removeAttribute("aria-busy");
+        entries = [];
+        render();
         showMessage(t("loadFailed"));
       });
   }
@@ -592,7 +610,7 @@
         rebuildEntries(added.length ? "history:" + added[0].id : null);
         render();
       })
-      .catch(function (e) { showMessage(String(e)); })
+      .catch(function (e) { showMessage(window.BZ.friendlyError(e)); })
       .then(function () { historyLoadingMore = false; });
   }
 
@@ -622,6 +640,7 @@
   }
 
   function pasteSelected() {
+    if (listLoading) return;
     var entry = entries[selected];
     if (!isPasteable(entry)) return;
     showMessage("");
@@ -629,12 +648,13 @@
       startMacroFlow(entry.item.id, "paste");
     } else {
       invoke("paste_history", { id: entry.hist.id }).catch(function (e) {
-        showMessage(String(e));
+        showMessage(window.BZ.friendlyError(e));
       });
     }
   }
 
   function copySelected() {
+    if (listLoading) return;
     var entry = entries[selected];
     if (!isPasteable(entry)) return;
     showMessage("");
@@ -643,7 +663,7 @@
       startMacroFlow(entry.item.id, "copy");
     } else {
       invoke("copy_history", { id: entry.hist.id }).catch(function (e) {
-        showMessage(String(e));
+        showMessage(window.BZ.friendlyError(e));
       });
     }
   }
@@ -676,7 +696,7 @@
       .catch(function (e) {
         macroFlow = null;
         hidePrompt();
-        showMessage(String(e));
+        showMessage(window.BZ.friendlyError(e));
       });
   }
 
@@ -699,6 +719,7 @@
     promptConfirmBtn.hidden = true;
     renderListPrompt(options);
     promptEl.hidden = false;
+    promptCancelBtn.focus();
   }
 
   function renderListPrompt(options) {
@@ -922,7 +943,7 @@ note.textContent = t("openPromptNote");
         qEl.focus();
       })
       .catch(function (e) {
-        showMessage(String(e));
+        showMessage(window.BZ.friendlyError(e));
       })
       .then(function () { pauseBusy = false; });
   });

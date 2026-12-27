@@ -61,6 +61,42 @@ window.BZ = {
     return bzRetryInvoke(window.BZ.invoke, cmd, args || {});
   },
 
+  // Galat mentah dari Rust/SQLite/jaringan dipetakan ke pesan
+  // manusia yang bisa ditindak, dalam bahasa antarmuka.
+  friendlyError(error) {
+    var raw = String(error || "");
+    var low = raw.toLowerCase();
+    if (low.indexOf("clipboard") >= 0 && (low.indexOf("dipakai") >= 0 || low.indexOf("in use") >= 0)) {
+      return window.BZ.t("errorClipboard");
+    }
+    if (low.indexOf("tidak ditemukan") >= 0 || low.indexOf("not found") >= 0) {
+      return window.BZ.t("errorNotFound");
+    }
+    if (low.indexOf("sqlite") >= 0 || low.indexOf("database") >= 0 || low.indexOf("no such table") >= 0 || low.indexOf("readonly") >= 0) {
+      return window.BZ.t("errorDatabase");
+    }
+    if (low.indexOf("network") >= 0 || low.indexOf("dns") >= 0 || low.indexOf("timed out") >= 0 || low.indexOf("connection") >= 0) {
+      return window.BZ.t("errorNetwork");
+    }
+    // Pesan Rust yang sudah manusiawi (mengandung spasi dan
+    // diakhiri titik) diteruskan apa adanya.
+    if (raw.length > 12 && raw.indexOf(" ") >= 0 && /[.!?]$/.test(raw.trim())) return raw;
+    return window.BZ.t("errorGeneric");
+  },
+
+  editorSnapshot(name, folderId, body, pinned) {
+    return JSON.stringify([name || "", folderId || "", body || "", !!pinned]);
+  },
+  isEditorDirty(snapshot, name, folderId, body, pinned) {
+    return snapshot !== window.BZ.editorSnapshot(name, folderId, body, pinned);
+  },
+  validateTemplate(name, body) {
+    if (!String(name || "").trim()) return "nameRequired";
+    if (String(name).trim().length > 120) return "nameTooLong";
+    if (!String(body || "").trim()) return "bodyRequired";
+    return null;
+  },
+
   // Waktu relatif singkat dari epoch detik.
   relTime(epochSec) {
     if (!epochSec) return "";

@@ -57,6 +57,10 @@
   var openReleaseBtn = document.getElementById("open-release");
   var updateStatusEl = document.getElementById("update-status");
   var histPauseSettingsBtn = document.getElementById("hist-pause-settings");
+  var histClearTopBtn = document.getElementById("hist-clear-top");
+  var histClearSettingsBtn = document.getElementById("hist-clear-settings");
+  var privacyNoticeEl = document.getElementById("privacy-notice");
+  var editorDirtyEl = document.getElementById("editor-dirty");
   var histStateEl = document.getElementById("hist-state");
   var settingsStatusEl = document.getElementById("settings-status");
 
@@ -65,6 +69,7 @@
   // null = semua, 0 = tanpa folder, selain itu id folder.
   var activeFolder = null;
   var editingId = null;
+  var editorSnapshot = window.BZ.editorSnapshot("", "", "", false);
   var confirmDelete = false;
   var confirmDeleteFolder = false;
   var debounce = null;
@@ -115,10 +120,10 @@
     }, 2000));
   }
   function setStatus(text, isError) { setStatusEl(statusEl, text, isError); }
-  function fail(e) { setStatus(String(e), true); }
-  function histFail(e) { setStatusEl(histStatusEl, String(e), true); }
-  function hkFail(e) { setStatusEl(hkStatusEl, String(e), true); }
-  function settingsFail(e) { setStatusEl(settingsStatusEl, String(e), true); }
+  function fail(e) { setStatus(window.BZ.friendlyError(e), true); }
+  function histFail(e) { setStatusEl(histStatusEl, window.BZ.friendlyError(e), true); }
+  function hkFail(e) { setStatusEl(hkStatusEl, window.BZ.friendlyError(e), true); }
+  function settingsFail(e) { setStatusEl(settingsStatusEl, window.BZ.friendlyError(e), true); }
 
   // Konfirmasi dua klik tidak boleh tertinggal: reset sendiri
   // sesudah 5 detik, saat fokus meninggalkan tombol, atau saat
@@ -136,7 +141,9 @@
       histDeleteBtn.textContent = t("delete");
     } else if (name === "clear") {
       confirmClear = false;
-      histClearBtn.textContent = t("clearHistory");
+      [histClearBtn, histClearTopBtn, histClearSettingsBtn].forEach(function (btn) {
+        if (btn) btn.textContent = t("clearHistory");
+      });
     }
   }
   function resetAllConfirms() {
@@ -329,7 +336,30 @@
     }).catch(function () { setStatus(t("loadFailed"), true); });
   }
 
-  function editItem(item) {
+  function currentEditorSnapshot() {
+    return window.BZ.editorSnapshot(nameEl.value, folderEl.value, bodyEl.value, pinnedEl.checked);
+  }
+  function editorDirty() {
+    return window.BZ.isEditorDirty(editorSnapshot, nameEl.value, folderEl.value, bodyEl.value, pinnedEl.checked);
+  }
+  function updateDirtyUI() {
+    editorDirtyEl.hidden = !editorDirty();
+    editorDirtyEl.textContent = t("unsavedChanges");
+  }
+  function markEditorClean() {
+    editorSnapshot = currentEditorSnapshot();
+    updateDirtyUI();
+  }
+  function confirmDiscard() {
+    return !editorDirty() || window.confirm(t("discardChanges"));
+  }
+  [nameEl, folderEl, bodyEl, pinnedEl].forEach(function (el) {
+    el.addEventListener("input", updateDirtyUI);
+    el.addEventListener("change", updateDirtyUI);
+  });
+
+  function editItem(item, force) {
+    if (!force && editingId !== item.id && !confirmDiscard()) return;
     editingId = item.id;
     resetConfirm("delete");
     titleEl.textContent = t("editTemplate");
@@ -339,11 +369,13 @@
     folderEl.value = item.folder_id ? String(item.folder_id) : "";
     setStatus("");
     macroMenuEl.hidden = true;
+    markEditorClean();
     updateMacroPreview();
     renderItems();
   }
 
-  function newItem() {
+  function newItem(force) {
+    if (!force && !confirmDiscard()) return;
     editingId = null;
     resetConfirm("delete");
     titleEl.textContent = t("newTemplate");
@@ -353,12 +385,13 @@
     folderEl.value = activeFolder && activeFolder !== 0 ? String(activeFolder) : "";
     setStatus("");
     macroMenuEl.hidden = true;
+    markEditorClean();
     updateMacroPreview();
     renderItems();
     nameEl.focus();
   }
 
-  document.getElementById("new-item").addEventListener("click", newItem);
+  document.getElementById("new-item").addEventListener("click", function () { newItem(false); });
 
   // ---------- makro di editor ----------
 
@@ -412,6 +445,7 @@
     bodyEl.focus();
     bodyEl.setSelectionRange(pos, pos);
     updateMacroPreview();
+    updateDirtyUI();
   }
 
   renderMacroMenu();
@@ -447,23 +481,42 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
 
   bodyEl.addEventListener("input", updateMacroPreview);
 
-  saveBtn.addEventListener("click", function () {
+  function saveEditor() {
+    var invalid = window.BZ.validateTemplate(nameEl.value, bodyEl.value);
+    if (invalid) {
+      setStatus(t(invalid), true);
+      (invalid === "bodyRequired" ? bodyEl : nameEl).focus();
+      return;
+    }
     invoke("save_item", {
       id: editingId,
       folderId: folderEl.value ? Number(folderEl.value) : null,
-      name: nameEl.value,
+      name: nameEl.value.trim(),
       body: bodyEl.value,
       pinned: pinnedEl.checked,
     }).then(function (id) {
       editingId = id;
+      nameEl.value = nameEl.value.trim();
       titleEl.textContent = t("editTemplate");
+      markEditorClean();
       setStatus("");
       flashButton(saveBtn, "savedButton", "save");
       return load();
     }).catch(fail);
+  }
+  saveBtn.addEventListener("click", saveEditor);
+  document.addEventListener("keydown", function (ev) {
+    if ((ev.ctrlKey || ev.metaKey) && (ev.key === "s" || ev.key === "S")) {
+      ev.preventDefault();
+      if (currentPage === "templates") saveEditor();
+    }
   });
 
   copyBtn.addEventListener("click", function () {
+    if (editorDirty()) {
+      setStatus(t("saveFirstToCopy"), true);
+      return;
+    }
     if (!editingId) {
       setStatus(t("saveFirstToCopy"), true);
       return;
@@ -494,7 +547,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
     }
     invoke("delete_item", { id: editingId })
       .then(function () {
-        newItem();
+        newItem(true);
         setStatus(t("templateDeleted"));
         return load();
       })
@@ -664,6 +717,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
     if (capturing !== "panel") hkPanelEl.value = window.BZ.formatHotkey(s.hotkey_panel);
     if (capturing !== "last") hkLastEl.value = window.BZ.formatHotkey(s.hotkey_last);
     histEnabledEl.checked = !!s.history_enabled;
+    privacyNoticeEl.hidden = !s.history_privacy_notice_pending;
     if (updateAutoEl) updateAutoEl.checked = s.update_check_enabled !== false;
     renderUpdate();
     updateSidebarHints();
@@ -710,6 +764,14 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
       });
   });
 
+  [["privacy-keep", "keep"], ["privacy-pause", "pause"], ["privacy-off", "off"]].forEach(function (pair) {
+    document.getElementById(pair[0]).addEventListener("click", function () {
+      invoke("ack_history_privacy", { action: pair[1] })
+        .then(applySettings)
+        .catch(settingsFail);
+    });
+  });
+
   if (languageEl) {
     languageEl.addEventListener("change", function () {
       invoke("set_language", { language: languageEl.value })
@@ -720,7 +782,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
         })
         .catch(function (e) {
           languageEl.value = window.BZ.language();
-          setStatusEl(languageStatusEl, String(e), true);
+          setStatusEl(languageStatusEl, window.BZ.friendlyError(e), true);
         });
     });
   }
@@ -736,7 +798,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
         })
         .catch(function (e) {
           themeEl.value = window.BZ.theme();
-          setStatusEl(themeStatusEl, String(e), true);
+          setStatusEl(themeStatusEl, window.BZ.friendlyError(e), true);
         });
     });
   }
@@ -752,7 +814,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
         })
         .catch(function (e) {
           orderEl.value = (settings && settings.template_order) || "name";
-          setStatusEl(orderStatusEl, String(e), true);
+          setStatusEl(orderStatusEl, window.BZ.friendlyError(e), true);
         });
     });
   }
@@ -876,7 +938,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
   if (openReleaseBtn) {
     openReleaseBtn.addEventListener("click", function () {
       invoke("open_release_page").catch(function (e) {
-        setStatusEl(updateStatusEl, String(e), true);
+        setStatusEl(updateStatusEl, window.BZ.friendlyError(e), true);
       });
     });
   }
@@ -898,7 +960,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
         })
         .catch(function (e) {
           updateAutoEl.checked = !settings || settings.update_check_enabled !== false;
-          setStatusEl(updateStatusEl, String(e), true);
+          setStatusEl(updateStatusEl, window.BZ.friendlyError(e), true);
         });
     });
   }
@@ -925,8 +987,10 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
     histDeleteBtn.disabled = !entry;
     histPinBtn.textContent = entry && entry.pinned ? t("unpin") : t("pin");
     var hasUnpinned = histEntries.some(function (h) { return !h.pinned; });
-    histClearBtn.disabled = !hasUnpinned;
-    if (!confirmClear) histClearBtn.textContent = t("clearHistory");
+    [histClearBtn, histClearTopBtn, histClearSettingsBtn].forEach(function (btn) {
+      btn.disabled = !hasUnpinned;
+      if (!confirmClear) btn.textContent = t("clearHistory");
+    });
     if (!confirmDeleteHist) histDeleteBtn.textContent = t("delete");
     // Label tombol yang sedang berkedip sukses mengikuti bahasa baru
     // saat timernya selesai; tidak perlu diubah di sini.
@@ -1049,7 +1113,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
         histPrevBodyEl.innerHTML = "";
         var err = document.createElement("div");
         err.className = "preview-note";
-        err.textContent = String(e);
+        err.textContent = window.BZ.friendlyError(e);
         histPrevBodyEl.appendChild(err);
       });
   }
@@ -1172,10 +1236,10 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
       .catch(histFail);
   });
 
-  histClearBtn.addEventListener("click", function () {
+  function clearHistoryClicked(btn) {
     if (!confirmClear) {
       confirmClear = true;
-      armConfirm("clear", histClearBtn, "confirmClear");
+      armConfirm("clear", btn, "confirmClear");
       return;
     }
     invoke("clear_history")
@@ -1185,6 +1249,10 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
         loadHistory(true);
       })
       .catch(histFail);
+  }
+  [histClearBtn, histClearTopBtn, histClearSettingsBtn].forEach(function (btn) {
+    btn.addEventListener("click", function () { clearHistoryClicked(btn); });
+    btn.addEventListener("blur", function () { resetConfirm("clear"); });
   });
 
   /* ================= Pengaturan hotkey ================= */
