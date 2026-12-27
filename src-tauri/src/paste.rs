@@ -74,12 +74,24 @@ fn mark_own_write(seq: u32) {
 /// Exclude hadir berarti jangan monitor. CanInclude/CanUpload
 /// bernilai 0 berarti aplikasi sumber melarang riwayat/cloud,
 /// jadi Blitzeur tidak mencatatnya sama sekali.
+/// Keadaan satu penanda DWORD clipboard. Unreadable berarti
+/// formatnya ada/terdaftar gagal tetapi nilainya tidak terbaca
+/// utuh: gagal tertutup, dianggap sensitif.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerState {
+    Absent,
+    Value(u32),
+    Unreadable,
+}
+
 pub fn clipboard_marked_sensitive(
     exclude_present: bool,
-    can_include: Option<u32>,
-    can_upload: Option<u32>,
+    can_include: MarkerState,
+    can_upload: MarkerState,
 ) -> bool {
-    exclude_present || can_include == Some(0) || can_upload == Some(0)
+    exclude_present
+        || matches!(can_include, MarkerState::Unreadable | MarkerState::Value(0))
+        || matches!(can_upload, MarkerState::Unreadable | MarkerState::Value(0))
 }
 
 pub fn own_write_suppressed(seq: u32) -> bool {
@@ -332,26 +344,72 @@ mod win {
         unsafe { RegisterClipboardFormatW(PCWSTR(wide.as_ptr())) }
     }
 
-    fn format_dword(format: u32) -> Option<u32> {
-        if format == 0 { return None; }
-        let bytes = unsafe { read_clipboard_bytes(format, 4) }?;
-        if bytes.len() < 4 { return None; }
-        Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    fn marker_state(format: u32) -> super::MarkerState {
+        if format == 0 {
+            return super::MarkerState::Unreadable;
+        }
+        if unsafe { IsClipboardFormatAvailable(format) }.is_err() {
+            return super::MarkerState::Absent;
+        }
+        match unsafe { read_clipboard_bytes(format, 4) } {
+            Some(bytes) if bytes.len() >= 4 => {
+                super::MarkerState::Value(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+            }
+            _ => super::MarkerState::Unreadable,
+        }
     }
 
-    /// Periksa penanda sensitif sebelum isi clipboard dibaca.
-    /// Gagal membuka clipboard dianggap sensitif: jangan catat
-    /// sesuatu yang tidak bisa dipastikan aman.
-    pub fn clipboard_is_sensitive() -> bool {
-        if open_clipboard().is_err() { return true; }
+    fn markers_sensitive() -> bool {
         let exclude = registered_format("ExcludeClipboardContentFromMonitorProcessing");
         let include = registered_format("CanIncludeInClipboardHistory");
         let upload = registered_format("CanUploadToCloudClipboard");
-        let result = super::clipboard_marked_sensitive(
-            exclude != 0 && unsafe { IsClipboardFormatAvailable(exclude) }.is_ok(),
-            format_dword(include),
-            format_dword(upload),
-        );
+        // Registrasi format gagal berarti penanda tidak bisa
+        // dipastikan: gagal tertutup.
+        if exclude == 0 {
+            return true;
+        }
+        super::clipboard_marked_sensitive(
+            unsafe { IsClipboardFormatAvailable(exclude) }.is_ok(),
+            marker_state(include),
+            marker_state(upload),
+        )
+    }
+
+    /// Periksa penanda sensitif sebelum isi clipboard dibaca.
+    /// Gagal membuka clipboard dianggap sensitif.
+    pub fn clipboard_is_sensitive() -> bool {
+        if open_clipboard().is_err() { return true; }
+        let result = markers_sensitive();
+        unsafe { let _ = CloseClipboard(); }
+        result
+    }
+
+    /// Baca riwayat dalam satu kali buka clipboard: penanda,
+    /// pemilik, isi, dan nomor urut diperiksa pada keadaan yang
+    /// sama. Bila urut/pemilik berubah di tengah, hasil dibuang.
+    pub fn read_history_clipboard() -> Option<(ClipboardData, Option<String>)> {
+        let seq_before = clipboard_sequence();
+        open_clipboard().ok()?;
+        let owner_before = unsafe { GetClipboardOwner() }.ok().map(|h| h.0 as isize);
+        let result = if markers_sensitive() {
+            None
+        } else {
+            let data = unsafe {
+                match read_clipboard_bytes(CF_UNICODETEXT, MAX_HISTORY_TEXT_BYTES)
+                    .and_then(|bytes| bytes_to_text(&bytes))
+                {
+                    Some(text) if !text.is_empty() => Some(ClipboardData::Text(text)),
+                    _ => read_clipboard_bytes(CF_DIB, MAX_IMAGE_BYTES)
+                        .map(ClipboardData::Image),
+                }
+            };
+            let owner_after = unsafe { GetClipboardOwner() }.ok().map(|h| h.0 as isize);
+            if clipboard_sequence() != seq_before || owner_after != owner_before {
+                None
+            } else {
+                data.map(|d| (d, clipboard_owner_app()))
+            }
+        };
         unsafe { let _ = CloseClipboard(); }
         result
     }
@@ -750,7 +808,7 @@ mod win {
 #[cfg(windows)]
 pub use win::{
     clipboard_owner_app, clipboard_sequence, cursor_pos, execute_segments, foreground_hwnd,
-    clipboard_is_sensitive, local_now, open_url, paste_image, paste_text, read_clipboard_data,
+    clipboard_is_sensitive, local_now, open_url, paste_image, paste_text, read_clipboard_data, read_history_clipboard,
     read_clipboard_text,
     window_center,
     write_clipboard_image, write_clipboard_text,
@@ -789,6 +847,11 @@ pub fn read_clipboard_data() -> Option<ClipboardData> {
 #[cfg(not(windows))]
 pub fn clipboard_is_sensitive() -> bool {
     true
+}
+
+#[cfg(not(windows))]
+pub fn read_history_clipboard() -> Option<(ClipboardData, Option<String>)> {
+    None
 }
 
 #[cfg(not(windows))]
@@ -865,11 +928,14 @@ mod tests {
 
     #[test]
     fn sensitive_markers_block_recording() {
-        assert!(clipboard_marked_sensitive(true, None, None));
-        assert!(clipboard_marked_sensitive(false, Some(0), None));
-        assert!(clipboard_marked_sensitive(false, None, Some(0)));
-        assert!(!clipboard_marked_sensitive(false, Some(1), Some(1)));
-        assert!(!clipboard_marked_sensitive(false, None, None));
+        use super::MarkerState::*;
+        assert!(clipboard_marked_sensitive(true, Absent, Absent));
+        assert!(clipboard_marked_sensitive(false, Value(0), Absent));
+        assert!(clipboard_marked_sensitive(false, Absent, Value(0)));
+        assert!(clipboard_marked_sensitive(false, Unreadable, Absent));
+        assert!(clipboard_marked_sensitive(false, Absent, Unreadable));
+        assert!(!clipboard_marked_sensitive(false, Value(1), Value(1)));
+        assert!(!clipboard_marked_sensitive(false, Absent, Absent));
     }
 
     #[test]

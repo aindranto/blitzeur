@@ -359,7 +359,7 @@
   });
 
   function editItem(item, force) {
-    if (!force && editingId !== item.id && !confirmDiscard()) return;
+    if (!force && !confirmDiscard()) return;
     editingId = item.id;
     resetConfirm("delete");
     titleEl.textContent = t("editTemplate");

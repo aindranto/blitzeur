@@ -111,6 +111,7 @@ pub fn init(conn: &Connection) -> Result<(bool, bool), String> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
+         PRAGMA secure_delete = ON;
          PRAGMA foreign_keys = ON;
          CREATE TABLE IF NOT EXISTS meta (
            key TEXT PRIMARY KEY,
@@ -506,14 +507,26 @@ pub fn save_item(
     }
 }
 
-/// Hapus lunak: baris ditandai deleted_at, tidak langsung hilang.
+/// Hapus lunak: baris ditandai deleted_at dan isi dikosongkan
+/// supaya teks templat tidak tertinggal di database/FTS.
 pub fn delete_item(db: &Db, id: i64) -> Result<(), String> {
     db.conn
         .execute(
-            "UPDATE item SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+            "UPDATE item SET deleted_at = ?1, name = '', body = '', abbreviation = NULL, hotkey = NULL WHERE id = ?2 AND deleted_at IS NULL",
             params![now_epoch(), id],
         )
         .map_err(|e| e.to_string())?;
+    purge_deleted_bytes(db)
+}
+
+/// Bersihkan byte lama sesudah penghapusan: secure_delete menimpa
+/// halaman bebas, checkpoint TRUNCATE mengosongkan WAL, VACUUM
+/// membangun ulang berkas. Galat diteruskan, tidak ditelan.
+pub fn purge_deleted_bytes(db: &Db) -> Result<(), String> {
+    db.conn.execute_batch("PRAGMA secure_delete = ON;").map_err(|e| e.to_string())?;
+    let _: (i64, i64, i64) = db.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(|e| e.to_string())?;
+    db.conn.execute_batch("VACUUM;").map_err(|e| e.to_string())?;
+    let _: (i64, i64, i64) = db.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -662,7 +675,11 @@ pub fn history_privacy_notice_pending(db: &Db) -> bool {
 /// di database lama, yang memang sebelumnya menyala.
 pub fn history_recording_enabled(db: &Db) -> bool {
     let enabled = get_setting(db, "history_enabled").as_deref() != Some("0");
-    let paused = get_setting(db, "history_paused").as_deref() == Some("1");
+    // Selama banner privasi pengguna lama belum dijawab (mis.
+    // autostart ke tray, jendela utama belum dibuka), pencatat
+    // berhenti dulu. Pilihan lama tidak diubah, hanya ditahan.
+    let notice_pending = history_privacy_notice_pending(db);
+    let paused = notice_pending || get_setting(db, "history_paused").as_deref() == Some("1");
     enabled && !paused
 }
 
@@ -1007,15 +1024,16 @@ pub fn delete_history(db: &Db, id: i64) -> Result<(), String> {
     db.conn
         .execute("DELETE FROM history WHERE id = ?1", params![id])
         .map_err(|e| e.to_string())?;
-    Ok(())
+    purge_deleted_bytes(db)
 }
 
-/// Bersihkan riwayat: yang disematkan tetap tinggal.
+/// Bersihkan riwayat: yang disematkan (pinned) tetap tinggal,
+/// yang lain dihapus lalu byte lamanya dibersihkan dari berkas/WAL.
 pub fn clear_history(db: &Db) -> Result<(), String> {
     db.conn
         .execute("DELETE FROM history WHERE pinned = 0", [])
         .map_err(|e| e.to_string())?;
-    Ok(())
+    purge_deleted_bytes(db)
 }
 
 #[cfg(test)]
@@ -1233,8 +1251,27 @@ mod tests {
         let (fts, first) = init(&conn).expect("init lama");
         assert!(!first);
         let db = Db { conn, fts };
-        assert!(history_recording_enabled(&db));
+        // Banner belum dijawab: pencatat ditahan, pilihan lama utuh.
+        assert!(!history_recording_enabled(&db));
         assert!(history_privacy_notice_pending(&db));
+        set_setting(&db, "history_privacy_notice_seen", "1").expect("jawab banner");
+        assert!(history_recording_enabled(&db));
+    }
+
+    #[test]
+    fn clear_history_keeps_pinned_and_soft_delete_purges_body() {
+        let db = test_db();
+        let pinned = insert_history_text(&db, "tetap disematkan", None).expect("semat");
+        toggle_history_pin(&db, pinned, true).expect("pin");
+        insert_history_text(&db, "buang saya", None).expect("catat");
+        clear_history(&db).expect("bersihkan");
+        let entries = list_history(&db, None, 10, 0).expect("daftar").entries;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, pinned);
+        let item = save_item(&db, None, None, "Rahasia uji", "isi rahasia uji", false).expect("simpan");
+        delete_item(&db, item).expect("hapus lunak");
+        let body: String = db.conn.query_row("SELECT body FROM item WHERE id = ?1", params![item], |r| r.get(0)).expect("baca");
+        assert_eq!(body, "");
     }
 
     #[test]

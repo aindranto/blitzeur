@@ -308,12 +308,9 @@ fn handle_clipboard_update(app: &AppHandle) {
             return;
         }
     }
-    // Penanda sensitif diperiksa sebelum isi dibaca.
-    if paste::clipboard_is_sensitive() {
-        return;
-    }
-    let source_app = paste::clipboard_owner_app();
-    let Some(content) = paste::read_clipboard_data() else {
+    // Penanda, pemilik, isi, nomor urut dalam satu kali buka:
+    // tidak ada celah balapan cek-lalu-baca.
+    let Some((content, source_app)) = paste::read_history_clipboard() else {
         return;
     };
     let state = app.state::<AppState>();

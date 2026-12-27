@@ -982,13 +982,14 @@ fn save_tree_closed(state: tauri::State<'_, AppState>, keys: Vec<String>) {
 }
 
 #[tauri::command]
-fn set_history_enabled(app: AppHandle, state: tauri::State<'_, AppState>, enabled: bool) {
+fn set_history_enabled(app: AppHandle, state: tauri::State<'_, AppState>, enabled: bool) -> Result<(), String> {
     {
         let db = lock_db(&state);
-        let _ = db::set_setting(&db, "history_enabled", if enabled { "1" } else { "0" });
-        let _ = db::set_setting(&db, "history_privacy_notice_seen", "1");
+        db::set_setting(&db, "history_enabled", if enabled { "1" } else { "0" })?;
+        db::set_setting(&db, "history_privacy_notice_seen", "1")?;
     }
     update_tray_labels(&app);
+    Ok(())
 }
 
 /// Pilihan pengguna lama sesudah pemberitahuan privasi:
@@ -998,36 +999,40 @@ fn ack_history_privacy(
     app: AppHandle,
     state: tauri::State<'_, AppState>,
     action: String,
-) -> Settings {
+) -> Result<Settings, String> {
     {
         let db = lock_db(&state);
+        // Galat simpan diteruskan: banner tetap tampil di UI,
+        // pilihan tidak dianggap tercatat.
         match action.as_str() {
             "pause" => {
-                let _ = db::set_setting(&db, "history_enabled", "1");
-                let _ = db::set_setting(&db, "history_paused", "1");
+                db::set_setting(&db, "history_enabled", "1")?;
+                db::set_setting(&db, "history_paused", "1")?;
             }
             "off" => {
-                let _ = db::set_setting(&db, "history_enabled", "0");
+                db::set_setting(&db, "history_enabled", "0")?;
+                db::set_setting(&db, "history_paused", "0")?;
             }
             _ => {
-                let _ = db::set_setting(&db, "history_enabled", "1");
-                let _ = db::set_setting(&db, "history_paused", "0");
+                db::set_setting(&db, "history_enabled", "1")?;
+                db::set_setting(&db, "history_paused", "0")?;
             }
         }
-        let _ = db::set_setting(&db, "history_privacy_notice_seen", "1");
+        db::set_setting(&db, "history_privacy_notice_seen", "1")?;
     }
     update_tray_labels(&app);
     let db = lock_db(&state);
-    load_settings(&db)
+    Ok(load_settings(&db))
 }
 
 #[tauri::command]
-fn set_history_paused(app: AppHandle, state: tauri::State<'_, AppState>, paused: bool) {
+fn set_history_paused(app: AppHandle, state: tauri::State<'_, AppState>, paused: bool) -> Result<(), String> {
     {
         let db = lock_db(&state);
-        let _ = db::set_setting(&db, "history_paused", if paused { "1" } else { "0" });
+        db::set_setting(&db, "history_paused", if paused { "1" } else { "0" })?;
     }
     update_tray_labels(&app);
+    Ok(())
 }
 
 /// Ganti bahasa antarmuka. Tersimpan, berlaku langsung: menu tray
@@ -1460,15 +1465,15 @@ fn toggle_history_pin(state: tauri::State<'_, AppState>, id: i64, pinned: bool) 
 }
 
 #[tauri::command]
-fn delete_history(state: tauri::State<'_, AppState>, id: i64) {
+fn delete_history(state: tauri::State<'_, AppState>, id: i64) -> Result<(), String> {
     let db = lock_db(&state);
-    let _ = db::delete_history(&db, id);
+    db::delete_history(&db, id)
 }
 
 #[tauri::command]
-fn clear_history(state: tauri::State<'_, AppState>) {
+fn clear_history(state: tauri::State<'_, AppState>) -> Result<(), String> {
     let db = lock_db(&state);
-    let _ = db::clear_history(&db);
+    db::clear_history(&db)
 }
 
 // ---------- tempel ----------
