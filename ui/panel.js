@@ -455,7 +455,7 @@
             previewEl.innerHTML = "";
             var body = document.createElement("div");
             body.className = "preview-text";
-            body.textContent = data.text;
+            body.textContent = data.text || t("empty");
             previewEl.appendChild(body);
             if (data.unknown && data.unknown.length) {
               var warn = document.createElement("div");
@@ -479,11 +479,13 @@
           })
           .catch(function () {
             if (token !== previewToken) return;
+            // Sama seperti editor: gagal pratinjau tampil pesan
+            // manusia, bukan rumus makro mentah.
             previewEl.innerHTML = "";
-            var raw = document.createElement("div");
-            raw.className = "preview-text";
-            raw.textContent = item.body;
-            previewEl.appendChild(raw);
+            var failed = document.createElement("div");
+            failed.className = "preview-note";
+            failed.textContent = t("previewFailed");
+            previewEl.appendChild(failed);
           });
       }, 30);
       return;
