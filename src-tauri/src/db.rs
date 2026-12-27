@@ -640,15 +640,74 @@ pub fn last_used_item(db: &Db) -> Result<Option<Item>, String> {
 
 // ---------- setting ----------
 
-pub fn get_setting(db: &Db, key: &str) -> Option<String> {
+/// Baca setting dengan galat yang terlihat. Ok(None) berarti baris
+/// tidak ada atau nilainya NULL. Jalur privasi wajib memakai ini,
+/// bukan get_setting yang menyamakan galat dengan kosong.
+pub fn get_setting_result(db: &Db, key: &str) -> Result<Option<String>, String> {
     db.conn
         .query_row("SELECT value FROM setting WHERE key = ?1", params![key], |r| {
             r.get::<_, Option<String>>(0)
         })
         .optional()
-        .ok()
-        .flatten()
-        .flatten()
+        .map(|value| value.flatten())
+        .map_err(|e| e.to_string())
+}
+
+pub fn get_setting(db: &Db, key: &str) -> Option<String> {
+    get_setting_result(db, key).ok().flatten()
+}
+
+/// Keadaan privasi riwayat yang sudah gagal tertutup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryPrivacyState {
+    pub enabled: bool,
+    pub paused: bool,
+    pub notice_pending: bool,
+    pub recording: bool,
+}
+
+/// Nilai privasi hanya sah sebagai "0" atau "1". Galat baca, NULL
+/// yang tidak konsisten, dan nilai lain tidak pernah menyalakan
+/// pencatatan. Pengguna lama yang belum menjawab banner tetap
+/// ditampilkan menyala menunggu pilihan, tetapi tidak dicatat.
+pub fn history_privacy_state(db: &Db) -> HistoryPrivacyState {
+    let enabled = get_setting_result(db, "history_enabled");
+    let paused = get_setting_result(db, "history_paused");
+    let notice = get_setting_result(db, "history_privacy_notice_seen");
+    let notice_pending = match &notice {
+        Ok(Some(value)) if value == "0" => true,
+        Ok(Some(value)) if value == "1" => false,
+        // Baris hilang hanya wajar sebelum init menanamnya. Anggap
+        // menunggu pilihan supaya pencatat berhenti.
+        Ok(None) => true,
+        _ => true,
+    };
+    let enabled_display = match &enabled {
+        Ok(Some(value)) if value == "1" => true,
+        Ok(Some(value)) if value == "0" => false,
+        Ok(None) if notice_pending => true,
+        _ => false,
+    };
+    let paused_display = match &paused {
+        Ok(Some(value)) if value == "1" => true,
+        Ok(Some(value)) if value == "0" => false,
+        Ok(None) => false,
+        _ => true,
+    };
+    let paused_ok = match &paused {
+        Ok(None) => true,
+        Ok(Some(value)) => value == "0",
+        Err(_) => false,
+    };
+    let recording = matches!(&enabled, Ok(Some(value)) if value == "1")
+        && paused_ok
+        && matches!(&notice, Ok(Some(value)) if value == "1");
+    HistoryPrivacyState {
+        enabled: enabled_display,
+        paused: paused_display,
+        notice_pending,
+        recording,
+    }
 }
 
 pub fn set_setting(db: &Db, key: &str, value: &str) -> Result<(), String> {
@@ -683,20 +742,14 @@ fn init_history_privacy(conn: &Connection, first_run: bool) -> Result<(), String
 }
 
 pub fn history_privacy_notice_pending(db: &Db) -> bool {
-    get_setting(db, "history_privacy_notice_seen").as_deref() == Some("0")
+    history_privacy_state(db).notice_pending
 }
 
 /// Pencatatan riwayat aktif: menyala dan tidak sedang dijeda.
 /// Instalasi baru menulis "0" saat seed. Nilai kosong hanya ada
 /// di database lama, yang memang sebelumnya menyala.
 pub fn history_recording_enabled(db: &Db) -> bool {
-    let enabled = get_setting(db, "history_enabled").as_deref() != Some("0");
-    // Selama banner privasi pengguna lama belum dijawab (mis.
-    // autostart ke tray, jendela utama belum dibuka), pencatat
-    // berhenti dulu. Pilihan lama tidak diubah, hanya ditahan.
-    let notice_pending = history_privacy_notice_pending(db);
-    let paused = notice_pending || get_setting(db, "history_paused").as_deref() == Some("1");
-    enabled && !paused
+    history_privacy_state(db).recording
 }
 
 // ---------- riwayat clipboard ----------
@@ -1274,6 +1327,7 @@ mod tests {
         // Banner belum dijawab: pencatat ditahan, pilihan lama utuh.
         assert!(!history_recording_enabled(&db));
         assert!(history_privacy_notice_pending(&db));
+        set_setting(&db, "history_enabled", "1").expect("tetap menyala");
         set_setting(&db, "history_privacy_notice_seen", "1").expect("jawab banner");
         assert!(history_recording_enabled(&db));
     }
@@ -1399,5 +1453,33 @@ mod tests {
         let hits2 = list_history(&db, Some("catatan"), 20, hits.next_offset).expect("cari 2");
         assert_eq!(hits2.entries.len(), 20);
         assert!(hits2.entries.iter().all(|e| !e.pinned));
+    }
+    #[test]
+    fn history_privacy_invalid_and_error_fail_closed() {
+        let db = test_db();
+        set_setting(&db, "history_enabled", "2").expect("nilai rusak");
+        set_setting(&db, "history_paused", "0").expect("tidak jeda");
+        set_setting(&db, "history_privacy_notice_seen", "1").expect("banner selesai");
+        let state = history_privacy_state(&db);
+        assert!(!state.enabled);
+        assert!(!state.recording);
+
+        set_setting(&db, "history_enabled", "1").expect("nyala sah");
+        set_setting(&db, "history_paused", "rusak").expect("jeda rusak");
+        let state = history_privacy_state(&db);
+        assert!(state.paused);
+        assert!(!state.recording);
+
+        db.conn.execute("UPDATE setting SET value = NULL WHERE key = 'history_enabled'", []).expect("null");
+        assert_eq!(get_setting_result(&db, "history_enabled"), Ok(None));
+        assert!(!history_recording_enabled(&db));
+
+        db.conn.execute("DROP TABLE setting", []).expect("jatuhkan setting");
+        assert!(get_setting_result(&db, "history_enabled").is_err());
+        let state = history_privacy_state(&db);
+        assert!(!state.enabled);
+        assert!(state.paused);
+        assert!(state.notice_pending);
+        assert!(!state.recording);
     }
 }

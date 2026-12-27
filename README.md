@@ -82,7 +82,7 @@ Isi `%Control(...)%` adalah token yang dipisah spasi, titik koma, atau baris bar
 - Jeda ditulis `@milidetik`, misalnya `%Control(@500)%`, dan boleh menempel sebelum kombinasi seperti bentuk lama `%Control(@1000_ctrl_v)%`.
 - Pagar: satu jeda paling lama 5 detik, total jeda satu templat paling lama 10 detik, dan seluruh urutan tempel dihentikan sesudah 20 detik.
 
-`%Open(target)%` membuka target lewat shell Windows. Bentuk lama `%Open(target|verb|...|detik)%` juga diterima, yang dipakai targetnya saja. Sebelum apa pun dijalankan, panel menampilkan persis targetnya dan meminta konfirmasi. Batal berarti tidak ada yang dibuka dan tidak ada yang ditempel. Konfirmasi diminta setiap kali, tidak diingat.
+`%Open(target)%` membuka target lewat shell Windows. Target literal dari templat tetap boleh program atau berkas. Target yang mengandung hasil `%Clip%` atau `%Env%` hanya boleh tautan `http`, `https`, atau `mailto`. Bentuk lama `%Open(target|verb|...|detik)%` juga diterima, yang dipakai targetnya saja. Sebelum apa pun dijalankan, panel menampilkan persis targetnya dan meminta konfirmasi. Batal berarti tidak ada yang dibuka dan tidak ada yang ditempel. Konfirmasi diminta setiap kali, tidak diingat.
 
 Urutan templat dijalankan berurutan: teks ditempel lewat clipboard, Print diketik, Control menekan tombol, Open membuka target, lalu segmen berikutnya lanjut. Pemeriksaan aplikasi administrator berlaku sebelum urutan dimulai. Menyalin dengan Ctrl+C tidak menjalankan aksi: teks dan isi Print disalin sebagai teks, Control dan Open dilewati, dan List tetap ditanyakan dulu.
 
@@ -95,7 +95,7 @@ Blitzeur bisa mencatat teks dan gambar yang kamu salin, termasuk screenshot misa
 - Gambar di atas 10 MB tidak dicatat. File yang disalin dari Explorer juga tidak dicatat.
 - Di jendela utama ada halaman Riwayat untuk melihat, menyematkan, menghapus satu item, atau membersihkan yang tidak disematkan.
 - Tombol jeda ada di kaki panel, halaman Riwayat, dan Pengaturan. Tombol bersihkan riwayat ada di halaman Riwayat dan Pengaturan; yang disematkan tetap tersimpan. Mematikan pencatatan total ada di Pengaturan. Saat jeda atau mati, tidak ada yang dicatat. Keadaan pencatatan juga tampil di menu dan tooltip tray.
-- Konten yang ditandai aplikasi sumber dengan penanda sensitif Windows (ExcludeClipboardContentFromMonitorProcessing, CanIncludeInClipboardHistory bernilai 0, atau CanUploadToCloudClipboard bernilai 0) tidak dicatat. Penanda bergantung aplikasi sumber, jadi bukan jaminan mutlak.
+- Konten yang ditandai aplikasi sumber dengan penanda sensitif Windows (ExcludeClipboardContentFromMonitorProcessing, CanIncludeInClipboardHistory bernilai 0, atau CanUploadToCloudClipboard bernilai 0) tidak dicatat. `%Clip()%` juga tidak membaca clipboard bertanda sensitif. Penanda bergantung aplikasi sumber, jadi bukan jaminan mutlak.
 - Menempel gambar dari riwayat: buka panel, pilih gambarnya (pratinjaunya tampil di samping), tekan Enter. Gambar ditulis ke clipboard lalu ditempel ke aplikasi tujuan, sama seperti menempel teks.
 - Riwayat hanya ada di komputer sendiri dan databasenya belum terenkripsi. Siapa pun yang bisa membuka folder data aplikasi bisa membaca isinya, jadi pakai jeda atau matikan pencatatan saat menyalin hal sensitif.
 
@@ -105,13 +105,13 @@ Ctrl+U untuk panel dan Ctrl+O untuk tempel item terakhir adalah bawaan. Keduanya
 
 ## Cara tempel bekerja
 
-Sebelum panel dibuka, Blitzeur mencatat jendela yang sedang aktif. Saat Enter ditekan, panel disembunyikan, fokus dikembalikan ke jendela tujuan, isi item ditulis ke clipboard, lalu Ctrl+V dikirim. Sesudahnya clipboard lama dipulihkan, baik isinya teks maupun gambar, selama tidak ada aplikasi lain yang menulis clipboard di tengah jalan. Tempelan dari Blitzeur sendiri tidak ikut tercatat sebagai riwayat baru. Untuk templat bermakro, clipboard lama dibaca sebelum urutan dimulai, jadi `%Clip()%` mengambil clipboard asli pengguna.
+Sebelum panel dibuka, Blitzeur mencatat jendela yang sedang aktif. Saat Enter ditekan, panel disembunyikan, fokus dikembalikan ke jendela tujuan, isi item ditulis ke clipboard, lalu Ctrl+V dikirim. Sesudahnya clipboard lama dipulihkan dalam satu penulisan, termasuk format yang terbaca dan penanda privasinya, selama tidak ada aplikasi lain yang menulis clipboard di tengah jalan. Bila sebagian format lama tidak bisa dipulihkan, Blitzeur memberi tahu sesudah tempel. Tempelan dari Blitzeur sendiri tidak ikut tercatat sebagai riwayat baru. Untuk templat bermakro, clipboard lama dibaca sebelum urutan dimulai, jadi `%Clip()%` mengambil clipboard asli pengguna.
 
 ## Bahasa
 
 Antarmuka tersedia dalam Bahasa Indonesia dan English. Ganti di Pengaturan jendela utama; berlaku langsung di panel, jendela utama, menu tray, pesan, dan nama hari/bulan makro `%ExTime%`. Bawaan pertama kali Bahasa Indonesia.
 
-## Keterbatasan v0.9
+## Keterbatasan v0.9.1
 
 - Belum ada singkatan otomatis, teks berformat (RTF), kamus substitusi, atau impor data dari aplikasi lain.
 - Riwayat hanya mencatat teks dan gambar. File dari Explorer tidak dicatat, dan gambar di atas 10 MB dilewati.
@@ -136,6 +136,8 @@ Hasilnya installer NSIS di `src-tauri/target/release/bundle/nsis/` dan exe porta
 Teknologi: Tauri 2 dengan WebView2, inti Rust, SQLite dengan WAL dan pencarian FTS5. Antarmuka HTML/CSS/JS biasa tanpa framework.
 
 ## Versi
+
+0.9.1: perbaikan privasi dan pengaman makro. Clipboard lama dipulihkan beserta penanda sensitifnya, `%Clip()%` tidak membaca clipboard sensitif, pengaturan privasi yang rusak atau gagal dibaca berhenti mencatat, konfirmasi Open memakai target persis yang ditampilkan dan hanya sekali, Enter prompt mengikuti fokus, aksi tempel/salin tidak dobel, dan target Open dari Clip/Env hanya boleh http, https, atau mailto. Database tetap belum terenkripsi dan installer tetap belum ditandatangani.
 
 0.9.0: mulai otomatis saat Windows nyala. Sakelar baru di Pengaturan, bawaan mati; keadaan sakelar dibaca dari pendaftaran sebenarnya di Windows, dan peluncuran otomatis langsung tinggal di tray tanpa jendela utama, siap dari hotkey. Catatan portable yang file-nya dipindah ditulis di keterangan sakelar.
 
@@ -250,7 +252,7 @@ The content of `%Control(...)%` is tokens separated by spaces, semicolons, or ne
 - A pause is written `@milliseconds`, for example `%Control(@500)%`, and may attach before a combination like the old shape `%Control(@1000_ctrl_v)%`.
 - Limits: one pause at most 5 seconds, total pauses in one template at most 10 seconds, and the whole paste sequence is stopped after 20 seconds.
 
-`%Open(target)%` opens the target through the Windows shell. The old shape `%Open(target|verb|...|seconds)%` is also accepted; only the target is used. Before anything runs, the panel shows the exact target and asks for confirmation. Cancelling means nothing is opened and nothing is pasted. Confirmation is asked every time, never remembered.
+`%Open(target)%` opens the target through the Windows shell. A literal template target may still be a program or file. A target containing a `%Clip%` or `%Env%` result may only be an `http`, `https`, or `mailto` link. The old shape `%Open(target|verb|...|seconds)%` is also accepted; only the target is used. Before anything runs, the panel shows the exact target and asks for confirmation. Cancelling means nothing is opened and nothing is pasted. Confirmation is asked every time, never remembered.
 
 A template sequence runs in order: text is pasted through the clipboard, Print is typed, Control presses keys, Open opens the target, then the next segment continues. The administrator-app check applies before the sequence starts. Copying with Ctrl+C runs no actions: text and Print content are copied as text, Control and Open are skipped, and List is still asked first.
 
@@ -268,7 +270,7 @@ Blitzeur records text and images you copy, including screenshots such as from Wi
 
 ## Clipboard history privacy
 
-For new installs, history recording is off by default and only starts if you turn it on in Settings. Existing users are not changed silently: Blitzeur shows a choice to pause, turn off, or keep recording. Content marked sensitive by the source app with the Windows markers ExcludeClipboardContentFromMonitorProcessing, CanIncludeInClipboardHistory set to 0, or CanUploadToCloudClipboard set to 0 is not recorded; markers depend on the source app, so this is not an absolute guarantee. Pause and clear-history buttons are in the History page and Settings, pinned entries are kept when clearing, and the recording state shows in the tray menu and tooltip. The database is not encrypted.
+For new installs, history recording is off by default and only starts if you turn it on in Settings. Existing users are not changed silently: Blitzeur shows a choice to pause, turn off, or keep recording. Content marked sensitive by the source app with the Windows markers ExcludeClipboardContentFromMonitorProcessing, CanIncludeInClipboardHistory set to 0, or CanUploadToCloudClipboard set to 0 is not recorded. `%Clip()%` also does not read a sensitive clipboard. Markers depend on the source app, so this is not an absolute guarantee. Pause and clear-history buttons are in the History page and Settings, pinned entries are kept when clearing, and the recording state shows in the tray menu and tooltip. The database is not encrypted.
 
 ## Hotkeys can be changed
 
@@ -280,9 +282,9 @@ The interface is available in Indonesian and English. Change it in the main wind
 
 ## How pasting works
 
-Before the panel opens, Blitzeur records the active window. When Enter is pressed, the panel hides, focus returns to the target window, the item content is written to the clipboard, then Ctrl+V is sent. Afterwards the old clipboard is restored, whether it held text or an image, as long as no other app wrote to the clipboard in between. Blitzeur's own pastes are not recorded as new history. For macro templates, the old clipboard is read before the sequence starts, so `%Clip()%` takes the user's original clipboard.
+Before the panel opens, Blitzeur records the active window. When Enter is pressed, the panel hides, focus returns to the target window, the item content is written to the clipboard, then Ctrl+V is sent. Afterwards the old clipboard is restored in one write, including readable formats and its privacy markers, as long as no other app wrote to the clipboard in between. If some previous formats cannot be restored, Blitzeur says so after pasting. Blitzeur's own pastes are not recorded as new history. For macro templates, the old clipboard is read before the sequence starts, so `%Clip()%` takes the user's original clipboard.
 
-## Limitations of v0.9
+## Limitations of v0.9.1
 
 - No automatic abbreviations, formatted text (RTF), substitution dictionary, or import from other apps yet.
 - History only records text and images. Files from Explorer are not recorded, and images over 10 MB are skipped.
@@ -307,6 +309,8 @@ The result is an NSIS installer in `src-tauri/target/release/bundle/nsis/` and a
 Technology: Tauri 2 with WebView2, a Rust core, SQLite with WAL and FTS5 search. The interface is plain HTML/CSS/JS without a framework.
 
 ## Versions
+
+0.9.1: privacy and macro-safety fixes. The previous clipboard is restored with its sensitive markers, `%Clip()%` does not read a sensitive clipboard, broken or unreadable privacy settings stop recording, Open confirmation uses the exact displayed target once only, prompt Enter follows focus, paste/copy actions do not run twice, and Open targets from Clip/Env may only use http, https, or mailto. The database is still unencrypted and the installer is still unsigned.
 
 0.9.0: start automatically when Windows starts. A new switch in Settings, off by default; the switch state is read from the actual registration in Windows, and an automatic launch goes straight to the tray with no main window, ready from the hotkey. The note about a moved portable file is written under the switch.
 

@@ -16,6 +16,7 @@
 //! clipboard ditulis sebagai konstanta ABI tetap (CF_UNICODETEXT=13,
 //! CF_DIB=8) supaya tidak perlu fitur Win32_System_Ole.
 
+use crate::i18n::tr;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -33,6 +34,34 @@ pub enum ClipboardData {
     Text(String),
     /// Data DIB mentah (BITMAPINFOHEADER + piksel), format CF_DIB.
     Image(Vec<u8>),
+}
+
+/// Hasil baca clipboard untuk %Clip()%. Sensitive berarti isi
+/// tidak dibaca sama sekali.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClipRead {
+    Text(String),
+    Sensitive,
+    Empty,
+}
+
+/// Format yang disintesis Windows dari format lain yang ikut
+/// disnapshot, jadi tidak perlu disimpan terpisah.
+pub fn format_has_snapshot_equivalent(format: u32, formats: &[u32]) -> bool {
+    let has = |wanted: u32| formats.contains(&wanted);
+    match format {
+        // CF_TEXT, CF_OEMTEXT, CF_LOCALE, CF_DSPTEXT dari Unicode.
+        1 | 7 | 16 | 0x81 => has(13),
+        // CF_BITMAP, CF_PALETTE, CF_DSPBITMAP dari DIB/DIBV5.
+        2 | 9 | 0x82 => has(8) || has(17),
+        _ => false,
+    }
+}
+
+/// Format handle GDI/pemilik yang tidak bisa disnapshot sebagai
+/// byte HGLOBAL dengan aman.
+pub fn format_is_unsupported_handle(format: u32) -> bool {
+    matches!(format, 2 | 3 | 9 | 14 | 0x80..=0x83) || (0x300..=0x3ff).contains(&format)
 }
 
 /// Keputusan pulihkan clipboard, fungsi murni supaya bisa diuji.
@@ -102,7 +131,6 @@ pub fn own_write_suppressed(seq: u32) -> bool {
 
 #[cfg(windows)]
 mod win {
-    use crate::i18n::tr;
     use std::ffi::c_void;
     use std::time::{Duration, Instant};
 
@@ -112,8 +140,9 @@ mod win {
         GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
     };
     use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardOwner,
-        GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+        CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
+        GetClipboardFormatNameW, GetClipboardOwner, GetClipboardSequenceNumber,
+        IsClipboardFormatAvailable, OpenClipboard,
         RegisterClipboardFormatW, SetClipboardData,
     };
     use windows::Win32::System::Memory::{
@@ -137,7 +166,8 @@ mod win {
     };
 
     use super::{
-        ClipboardData, MAX_HISTORY_TEXT_BYTES, MAX_IMAGE_BYTES, MAX_SNAPSHOT_TEXT_BYTES,
+        format_has_snapshot_equivalent, format_is_unsupported_handle, ClipRead, ClipboardData,
+        MAX_HISTORY_TEXT_BYTES, MAX_IMAGE_BYTES, MAX_SNAPSHOT_TEXT_BYTES,
     };
 
     /// CF_UNICODETEXT, nilai tetap dari Win32.
@@ -384,6 +414,141 @@ mod win {
         result
     }
 
+
+    struct MarkerFormats {
+        exclude: u32,
+        include: u32,
+        upload: u32,
+    }
+
+    fn marker_formats() -> Option<MarkerFormats> {
+        let formats = MarkerFormats {
+            exclude: registered_format("ExcludeClipboardContentFromMonitorProcessing"),
+            include: registered_format("CanIncludeInClipboardHistory"),
+            upload: registered_format("CanUploadToCloudClipboard"),
+        };
+        if formats.exclude == 0 || formats.include == 0 || formats.upload == 0 {
+            None
+        } else {
+            Some(formats)
+        }
+    }
+
+    /// Snapshot clipboard lama dalam satu OpenClipboard: semua
+    /// format HGLOBAL yang bisa dibaca, termasuk teks dan DIB
+    /// sekaligus, plus nilai persis ketiga penanda sensitif.
+    /// Format handle GDI dan format yang terlalu besar/gagal dibaca
+    /// ditandai unsupported supaya pemanggil memberi tahu pengguna
+    /// sesudah tempel, bukan menghilangkannya diam-diam.
+    struct ClipboardSnapshot {
+        entries: Vec<(u32, Vec<u8>)>,
+        unsupported: bool,
+    }
+
+    fn format_name(format: u32) -> Option<String> {
+        if format < 0xc000 {
+            return None;
+        }
+        let mut buf = vec![0u16; 256];
+        let len = unsafe { GetClipboardFormatNameW(format, &mut buf) };
+        if len <= 0 {
+            return None;
+        }
+        Some(String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]))
+    }
+
+    fn is_auxiliary_ole_format(format: u32) -> bool {
+        // Format pendamping OLE dari salinan kaya. Isi utamanya
+        // (teks, HTML, RTF, DIB, berkas) tetap disnapshot; format
+        // ini menunjuk objek pemilik lama dan tidak bisa dipindah.
+        matches!(
+            format_name(format).as_deref(),
+            Some("DataObject")
+                | Some("Ole Private Data")
+                | Some("Embed Source")
+                | Some("Object Descriptor")
+                | Some("Link Source")
+                | Some("Link Source Descriptor")
+        )
+    }
+
+    fn snapshot_clipboard() -> Result<ClipboardSnapshot, String> {
+        let markers = marker_formats().ok_or_else(|| {
+            tr(
+                "Penanda privasi clipboard tidak bisa dipastikan. Tidak ada yang ditempel.",
+                "Clipboard privacy markers could not be verified. Nothing was pasted.",
+            )
+            .to_string()
+        })?;
+        let seq_before = clipboard_sequence();
+        open_clipboard()?;
+        let owner_before = unsafe { GetClipboardOwner() }.ok().map(|h| h.0 as isize);
+        let result = (|| {
+            let mut formats = Vec::new();
+            let mut format = unsafe { EnumClipboardFormats(0) };
+            while format != 0 && formats.len() < 256 {
+                if formats.contains(&format) {
+                    break;
+                }
+                formats.push(format);
+                format = unsafe { EnumClipboardFormats(format) };
+            }
+            let mut entries: Vec<(u32, Vec<u8>)> = Vec::new();
+            let mut unsupported = format != 0;
+            let mut total_bytes = 0usize;
+            for format in &formats {
+                let format = *format;
+                if format == markers.exclude || format == markers.include || format == markers.upload {
+                    // Penanda dibaca mentah dan dipulihkan satu per
+                    // satu. Gagal baca berarti berhenti sebelum
+                    // clipboard lama ditimpa.
+                    let bytes = unsafe { read_clipboard_bytes(format, 1024 * 1024) }.ok_or_else(|| {
+                        tr(
+                            "Penanda privasi clipboard lama tidak terbaca. Tidak ada yang ditempel.",
+                            "The previous clipboard privacy marker could not be read. Nothing was pasted.",
+                        )
+                        .to_string()
+                    })?;
+                    total_bytes += bytes.len();
+                    entries.push((format, bytes));
+                    continue;
+                }
+                if format_has_snapshot_equivalent(format, &formats)
+                    || is_auxiliary_ole_format(format)
+                {
+                    continue;
+                }
+                if format_is_unsupported_handle(format) {
+                    unsupported = true;
+                    continue;
+                }
+                let remaining = MAX_SNAPSHOT_TEXT_BYTES.saturating_sub(total_bytes);
+                if remaining == 0 {
+                    unsupported = true;
+                    continue;
+                }
+                match unsafe { read_clipboard_bytes(format, remaining) } {
+                    Some(bytes) => {
+                        total_bytes += bytes.len();
+                        entries.push((format, bytes));
+                    }
+                    None => unsupported = true,
+                }
+            }
+            let owner_after = unsafe { GetClipboardOwner() }.ok().map(|h| h.0 as isize);
+            if clipboard_sequence() != seq_before || owner_after != owner_before {
+                return Err(tr(
+                    "Clipboard berubah saat dibaca. Coba tempel lagi.",
+                    "The clipboard changed while it was being read. Try pasting again.",
+                )
+                .to_string());
+            }
+            Ok(ClipboardSnapshot { entries, unsupported })
+        })();
+        unsafe { let _ = CloseClipboard(); }
+        result
+    }
+
     /// Baca riwayat dalam satu kali buka clipboard: penanda,
     /// pemilik, isi, dan nomor urut diperiksa pada keadaan yang
     /// sama. Bila urut/pemilik berubah di tengah, hasil dibuang.
@@ -414,18 +579,40 @@ mod win {
         result
     }
 
-    /// Baca clipboard teks saja, untuk makro %Clip()%. Diambil
-    /// sebelum Blitzeur menulis apa pun ke clipboard.
-    pub fn read_clipboard_text() -> Option<String> {
-        open_clipboard().ok()?;
-        let text = unsafe {
-            read_clipboard_bytes(CF_UNICODETEXT, MAX_SNAPSHOT_TEXT_BYTES)
-                .and_then(|bytes| bytes_to_text(&bytes))
-        };
-        unsafe {
-            let _ = CloseClipboard();
+    /// Baca %Clip()% atomik: penanda dan isi dalam satu
+    /// OpenClipboard. Sensitif berarti isi tidak dibaca.
+    pub fn read_clipboard_text_checked() -> ClipRead {
+        let seq_before = clipboard_sequence();
+        if open_clipboard().is_err() {
+            return ClipRead::Sensitive;
         }
-        text
+        let owner_before = unsafe { GetClipboardOwner() }.ok().map(|h| h.0 as isize);
+        let result = if markers_sensitive() {
+            ClipRead::Sensitive
+        } else {
+            let text = unsafe {
+                read_clipboard_bytes(CF_UNICODETEXT, MAX_SNAPSHOT_TEXT_BYTES)
+                    .and_then(|bytes| bytes_to_text(&bytes))
+            };
+            let owner_after = unsafe { GetClipboardOwner() }.ok().map(|h| h.0 as isize);
+            if clipboard_sequence() != seq_before || owner_after != owner_before {
+                ClipRead::Sensitive
+            } else {
+                match text {
+                    Some(text) if !text.is_empty() => ClipRead::Text(text),
+                    _ => ClipRead::Empty,
+                }
+            }
+        };
+        unsafe { let _ = CloseClipboard(); }
+        result
+    }
+
+    pub fn read_clipboard_text() -> Option<String> {
+        match read_clipboard_text_checked() {
+            ClipRead::Text(text) => Some(text),
+            _ => None,
+        }
     }
 
     /// Waktu lokal sekarang dan offset zona waktu (menit ke timur
@@ -454,36 +641,101 @@ mod win {
         (now, offset)
     }
 
-    /// Tulis byte mentah ke clipboard dengan format tertentu, lalu
-    /// tandai penanda supresi supaya pencatat melewati tulisan ini.
-    fn write_clipboard_bytes(format: u32, bytes: &[u8]) -> Result<(), String> {
+    fn alloc_clipboard_bytes(bytes: &[u8]) -> Result<windows::Win32::Foundation::HGLOBAL, String> {
         unsafe {
-            let hglobal = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1))
-                .map_err(|_| tr("Gagal menyiapkan clipboard.", "Failed to prepare the clipboard.").to_string())?;
+            let hglobal = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1)).map_err(|_| {
+                tr("Gagal menyiapkan clipboard.", "Failed to prepare the clipboard.").to_string()
+            })?;
             let ptr = GlobalLock(hglobal) as *mut u8;
             if ptr.is_null() {
                 let _ = GlobalFree(Some(hglobal));
-                return Err(tr("Gagal menyiapkan clipboard.", "Failed to prepare the clipboard.").to_string());
+                return Err(tr(
+                    "Gagal menyiapkan clipboard.",
+                    "Failed to prepare the clipboard.",
+                )
+                .to_string());
             }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
             let _ = GlobalUnlock(hglobal);
+            Ok(hglobal)
+        }
+    }
 
-            if let Err(e) = open_clipboard() {
-                let _ = GlobalFree(Some(hglobal));
-                return Err(e);
-            }
-            let _ = EmptyClipboard();
-            // Sesudah SetClipboardData berhasil, kepemilikan memori
-            // pindah ke sistem dan tidak boleh dibebaskan sendiri.
-            let result = SetClipboardData(format, Some(HANDLE(hglobal.0)));
-            let _ = CloseClipboard();
-            if result.is_err() {
-                let _ = GlobalFree(Some(hglobal));
-                return Err(tr("Gagal menulis ke clipboard.", "Failed to write to the clipboard.").to_string());
+    /// Tulis beberapa format dalam satu OpenClipboard. Bila satu
+    /// format gagal, clipboard dikosongkan dalam buka yang sama
+    /// supaya isi templat tidak tertinggal tanpa penanda.
+    fn write_clipboard_entries(entries: &[(u32, Vec<u8>)]) -> Result<(), String> {
+        let mut allocated = Vec::new();
+        for (format, bytes) in entries {
+            match alloc_clipboard_bytes(bytes) {
+                Ok(hglobal) => allocated.push((*format, hglobal)),
+                Err(e) => {
+                    for (_, hglobal) in allocated {
+                        unsafe { let _ = GlobalFree(Some(hglobal)); }
+                    }
+                    return Err(e);
+                }
             }
         }
+        if let Err(e) = open_clipboard() {
+            for (_, hglobal) in allocated {
+                unsafe { let _ = GlobalFree(Some(hglobal)); }
+            }
+            return Err(e);
+        }
+        let mut remaining = allocated.into_iter().peekable();
+        let mut failed = unsafe { EmptyClipboard() }.is_err();
+        while !failed {
+            let Some((format, hglobal)) = remaining.next() else { break };
+            // Sesudah SetClipboardData berhasil, kepemilikan memori
+            // pindah ke sistem dan tidak boleh dibebaskan sendiri.
+            if unsafe { SetClipboardData(format, Some(HANDLE(hglobal.0))) }.is_err() {
+                unsafe { let _ = GlobalFree(Some(hglobal)); }
+                failed = true;
+            }
+        }
+        if failed {
+            let _ = unsafe { EmptyClipboard() };
+            for (_, hglobal) in remaining {
+                unsafe { let _ = GlobalFree(Some(hglobal)); }
+            }
+        }
+        unsafe { let _ = CloseClipboard(); }
         super::mark_own_write(clipboard_sequence());
-        Ok(())
+        if failed {
+            Err(tr(
+                "Gagal menulis ke clipboard. Clipboard dikosongkan supaya isi templat tidak tertinggal.",
+                "Failed to write to the clipboard. The clipboard was cleared so template content was not left behind.",
+            )
+            .to_string())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn clear_clipboard() -> Result<(), String> {
+        write_clipboard_entries(&[])
+    }
+
+    /// Entri penanda untuk tulisan sementara Blitzeur: jangan
+    /// monitor, jangan masuk riwayat Windows, jangan unggah cloud.
+    fn protection_entries() -> Result<Vec<(u32, Vec<u8>)>, String> {
+        let markers = marker_formats().ok_or_else(|| {
+            tr(
+                "Penanda privasi clipboard tidak bisa dipastikan. Tidak ada yang ditempel.",
+                "Clipboard privacy markers could not be verified. Nothing was pasted.",
+            )
+            .to_string()
+        })?;
+        Ok(vec![
+            (markers.exclude, 1u32.to_le_bytes().to_vec()),
+            (markers.include, 0u32.to_le_bytes().to_vec()),
+            (markers.upload, 0u32.to_le_bytes().to_vec()),
+        ])
+    }
+
+    fn write_clipboard_bytes(format: u32, bytes: &[u8]) -> Result<(), String> {
+        write_clipboard_entries(&[(format, bytes.to_vec())])
     }
 
     /// Tulis teks unicode ke clipboard.
@@ -498,11 +750,47 @@ mod win {
         write_clipboard_bytes(CF_DIB, dib)
     }
 
-    fn write_clipboard_data(data: &ClipboardData) -> Result<(), String> {
+    fn data_entry(data: &ClipboardData) -> (u32, Vec<u8>) {
         match data {
-            ClipboardData::Text(text) => write_clipboard_text(text),
-            ClipboardData::Image(dib) => write_clipboard_image(dib),
+            ClipboardData::Text(text) => {
+                let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+                (
+                    CF_UNICODETEXT,
+                    wide.iter().flat_map(|unit| unit.to_le_bytes()).collect(),
+                )
+            }
+            ClipboardData::Image(dib) => (CF_DIB, dib.clone()),
         }
+    }
+
+    /// Tulis isi tempel sementara beserta penanda privasi dalam
+    /// satu penulisan.
+    fn write_temporary_data(data: &ClipboardData) -> Result<(), String> {
+        let mut entries = vec![data_entry(data)];
+        entries.extend(protection_entries()?);
+        write_clipboard_entries(&entries)
+    }
+
+    fn write_temporary_text(text: &str) -> Result<(), String> {
+        write_temporary_data(&ClipboardData::Text(text.to_string()))
+    }
+
+    /// Pulihkan snapshot lama dalam satu penulisan. Snapshot kosong
+    /// berarti clipboard dikosongkan, bukan isi templat ditinggal.
+    fn restore_snapshot(snapshot: &ClipboardSnapshot) -> Result<(), String> {
+        if snapshot.entries.is_empty() {
+            clear_clipboard()
+        } else {
+            write_clipboard_entries(&snapshot.entries)
+        }
+    }
+
+    fn unsupported_snapshot_warning() -> String {
+        tr(
+            "Tempel selesai, tetapi sebagian format clipboard lama tidak bisa dipulihkan. Format teks, gambar, dan penanda privasi yang terbaca sudah dipulihkan.",
+            "Pasting finished, but some previous clipboard formats could not be restored. Readable text, image, and privacy markers were restored.",
+        )
+        .to_string()
     }
 
     fn key_input(vk: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
@@ -575,11 +863,8 @@ mod win {
 
         let target_hwnd = check_target(target)?;
 
-        // Snapshot clipboard lama: teks atau gambar DIB (maks 10 MB).
-        // Format lain (file, HTML, dan sebagainya) tidak dipulihkan;
-        // sesudah tempel clipboard berisi isi yang ditempel.
-        let old = read_clipboard(MAX_SNAPSHOT_TEXT_BYTES);
-        write_clipboard_data(data)?;
+        let old = snapshot_clipboard()?;
+        write_temporary_data(data)?;
         let written_seq = clipboard_sequence();
         check_deadline(started)?;
 
@@ -595,11 +880,9 @@ mod win {
 
         let current_seq = clipboard_sequence();
         if super::should_restore_clipboard(written_seq, current_seq) {
-            if let Some(old) = old {
-                // Pulihkan clipboard lama. Penulisan pemulihan ini
-                // juga ditandai supresi, jadi isi lama yang pulih
-                // tidak tercatat sebagai riwayat baru.
-                let _ = write_clipboard_data(&old);
+            restore_snapshot(&old)?;
+            if old.unsupported {
+                return Err(unsupported_snapshot_warning());
             }
         }
         Ok(())
@@ -734,8 +1017,13 @@ mod win {
         segments: &[crate::macros::Segment],
     ) -> Result<(), String> {
         let started = Instant::now();
+        for segment in segments {
+            if let crate::macros::Segment::Open { target, derived } = segment {
+                crate::macros::validate_open_target(target, *derived, crate::i18n::language())?;
+            }
+        }
         let target_hwnd = check_target(target)?;
-        let old = read_clipboard(MAX_SNAPSHOT_TEXT_BYTES);
+        let old = snapshot_clipboard()?;
         let mut last_written_seq: Option<u32> = None;
 
         if let Some(hwnd) = target_hwnd {
@@ -758,7 +1046,7 @@ mod win {
                     if text.is_empty() {
                         Ok(())
                     } else {
-                        write_clipboard_text(text).and_then(|()| {
+                        write_temporary_text(text).and_then(|()| {
                             last_written_seq = Some(clipboard_sequence());
                             send_ctrl_v()
                         })
@@ -766,8 +1054,10 @@ mod win {
                 }
                 crate::macros::Segment::Print(text) => type_text(text),
                 crate::macros::Segment::Control(actions) => send_control(actions),
-                crate::macros::Segment::Open(target) => {
-                    open_target(target).map(|()| {
+                crate::macros::Segment::Open { target, derived } => {
+                    crate::macros::validate_open_target(target, *derived, crate::i18n::language())
+                        .and_then(|()| open_target(target))
+                        .map(|()| {
                         // Beri aplikasi yang baru dibuka waktu tampil
                         // sebelum segmen berikutnya jalan.
                         std::thread::sleep(Duration::from_millis(300));
@@ -782,8 +1072,13 @@ mod win {
 
         if let Some(written_seq) = last_written_seq {
             if super::should_restore_clipboard(written_seq, clipboard_sequence()) {
-                if let Some(old) = old {
-                    let _ = write_clipboard_data(&old);
+                match restore_snapshot(&old) {
+                    Ok(()) if old.unsupported && result.is_ok() => {
+                        result = Err(unsupported_snapshot_warning());
+                    }
+                    Ok(()) => {}
+                    Err(e) if result.is_ok() => result = Err(e),
+                    Err(_) => {}
                 }
             }
         }
@@ -809,7 +1104,7 @@ mod win {
 pub use win::{
     clipboard_owner_app, clipboard_sequence, cursor_pos, execute_segments, foreground_hwnd,
     clipboard_is_sensitive, local_now, open_url, paste_image, paste_text, read_clipboard_data, read_history_clipboard,
-    read_clipboard_text,
+    read_clipboard_text, read_clipboard_text_checked,
     window_center,
     write_clipboard_image, write_clipboard_text,
 };
@@ -870,6 +1165,11 @@ pub fn read_clipboard_text() -> Option<String> {
 }
 
 #[cfg(not(windows))]
+pub fn read_clipboard_text_checked() -> ClipRead {
+    ClipRead::Sensitive
+}
+
+#[cfg(not(windows))]
 pub fn local_now() -> (crate::macros::DateTime, Option<i32>) {
     (
         crate::macros::DateTime {
@@ -914,7 +1214,8 @@ pub fn paste_image(_target: Option<isize>, _dib: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        clipboard_marked_sensitive, mark_own_write, own_write_suppressed,
+        clipboard_marked_sensitive, format_has_snapshot_equivalent,
+        format_is_unsupported_handle, mark_own_write, own_write_suppressed,
         should_restore_clipboard,
     };
 
@@ -945,5 +1246,15 @@ mod tests {
         // Salinan pihak lain sesudahnya bernomor urut berbeda.
         assert!(!own_write_suppressed(1235));
         assert!(!own_write_suppressed(0));
+    }
+    #[test]
+    fn snapshot_format_equivalents_and_handles() {
+        assert!(format_has_snapshot_equivalent(1, &[13, 1]));
+        assert!(format_has_snapshot_equivalent(2, &[8, 2]));
+        assert!(!format_has_snapshot_equivalent(2, &[13, 2]));
+        assert!(format_is_unsupported_handle(14));
+        assert!(format_is_unsupported_handle(0x300));
+        assert!(!format_is_unsupported_handle(13));
+        assert!(!format_is_unsupported_handle(0xc000));
     }
 }

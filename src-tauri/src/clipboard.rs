@@ -315,6 +315,12 @@ fn handle_clipboard_update(app: &AppHandle) {
     };
     let state = app.state::<AppState>();
     let db = lock_db(&state);
+    // Cek ulang di bawah lock yang sama dengan insert. Jeda atau
+    // matikan yang terjadi selama clipboard dibaca menutup celah
+    // satu salinan tercatat sesudah pengguna menghentikannya.
+    if !db::history_recording_enabled(&db) {
+        return;
+    }
     match content {
         paste::ClipboardData::Text(text) => {
             if !text.trim().is_empty() {

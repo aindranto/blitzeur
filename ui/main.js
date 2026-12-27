@@ -515,7 +515,9 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
     }
   });
 
+  var copyBusy = false;
   copyBtn.addEventListener("click", function () {
+    if (copyBusy) return;
     if (editorDirty()) {
       setStatus(t("saveFirstToCopy"), true);
       return;
@@ -524,6 +526,7 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
       setStatus(t("saveFirstToCopy"), true);
       return;
     }
+    copyBusy = true;
     invoke("copy_item", { id: editingId, choices: [] })
       .then(function (step) {
         if (step && step.kind === "list") {
@@ -535,7 +538,8 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
         flashButton(copyBtn, "copiedButton", "copyContent");
         return load();
       })
-      .catch(fail);
+      .catch(fail)
+      .then(function () { copyBusy = false; });
   });
 
   deleteBtn.addEventListener("click", function () {
@@ -1224,14 +1228,18 @@ macroWarningEl.textContent = t("unknownMacroEditor", { names: data.unknown.join(
       .catch(histFail);
   });
 
+  var histCopyBusy = false;
   histCopyBtn.addEventListener("click", function () {
+    if (histCopyBusy) return;
     var hist = selectedHist();
     if (!hist) return;
+    histCopyBusy = true;
     invoke("copy_history", { id: hist.id })
       .then(function () {
         setStatusEl(histStatusEl, t("historyCopied"));
       })
-      .catch(histFail);
+      .catch(histFail)
+      .then(function () { histCopyBusy = false; });
   });
 
   histDeleteBtn.addEventListener("click", function () {

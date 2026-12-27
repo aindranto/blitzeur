@@ -42,8 +42,12 @@ pub struct MacroContext {
     pub now: DateTime,
     /// Offset zona waktu dalam menit ke timur UTC, mis. WIB = 420.
     pub tz_offset_minutes: Option<i32>,
-    /// Clipboard teks pengguna sebelum tempel dimulai.
+    /// Clipboard teks pengguna sebelum tempel dimulai. Kosong bila
+    /// clipboard bertanda sensitif: isinya tidak dibaca.
     pub clip_current: String,
+    /// Clipboard sekarang bertanda sensitif atau tidak bisa
+    /// dipastikan aman. %Clip()% berhenti, tidak menempel kosong.
+    pub clip_sensitive: bool,
     /// Riwayat teks, terbaru dulu, untuk %Clip(x)%.
     pub clip_history: Vec<String>,
     /// Benih acak; sama selama satu alur pilih/konfirmasi.
@@ -64,7 +68,10 @@ pub enum Segment {
     Text(String),
     Print(String),
     Control(Vec<ControlAction>),
-    Open(String),
+    /// Target Open dan asal-usulnya. derived=true bila target
+    /// mengandung hasil %Clip% atau %Env% di sarang mana pun,
+    /// termasuk lewat pilihan List yang terpilih.
+    Open { target: String, derived: bool },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -77,6 +84,61 @@ pub struct Expansion {
 pub enum ExpandError {
     /// List berikutnya menunggu pilihan; isinya pilihan terolah.
     NeedChoice(Vec<String>),
+    /// Olahan dihentikan demi keamanan, pesan siap tampil.
+    Blocked(String),
+}
+
+/// Periksa target Open sebelum prompt dan sebelum jalan.
+/// Target literal dari templat tetap boleh program atau berkas.
+/// Target turunan Clip/Env hanya http, https, atau mailto.
+pub fn validate_open_target(target: &str, derived: bool, language: Language) -> Result<(), String> {
+    if !derived {
+        return Ok(());
+    }
+    let blocked = || {
+        if language.is_english() {
+            "The Open target came from Clip or Env, so only http, https, or mailto links are allowed. Nothing was opened.".to_string()
+        } else {
+            "Target Open berasal dari Clip atau Env, jadi hanya tautan http, https, atau mailto yang boleh dibuka. Tidak ada yang dibuka.".to_string()
+        }
+    };
+    if target.is_empty()
+        || target.chars().any(|c| c.is_whitespace() || c.is_control())
+        || target.starts_with("\\\\")
+        || target.contains('\\')
+    {
+        return Err(blocked());
+    }
+    let Some((scheme, rest)) = target.split_once(':') else {
+        return Err(blocked());
+    };
+    let mut chars = scheme.chars();
+    if scheme.is_empty()
+        || !chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        || !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    {
+        return Err(blocked());
+    }
+    match scheme.to_ascii_lowercase().as_str() {
+        "http" | "https" => {
+            let Some(authority_and_path) = rest.strip_prefix("//") else {
+                return Err(blocked());
+            };
+            let authority = authority_and_path.split(['/', '?', '#']).next().unwrap_or("");
+            if authority.is_empty() || authority.contains('@') {
+                return Err(blocked());
+            }
+            Ok(())
+        }
+        "mailto" => {
+            let address = rest.split('?').next().unwrap_or("");
+            if address.is_empty() || !address.contains('@') {
+                return Err(blocked());
+            }
+            Ok(())
+        }
+        _ => Err(blocked()),
+    }
 }
 
 /// Pratinjau hasil olahan untuk panel dan editor.
@@ -604,10 +666,10 @@ impl<'a> Expander<'a> {
     /// Olah isi makro menjadi teks polos saja (untuk Print, Open,
     /// pilihan List pada pratinjau). Aksi di dalamnya diratakan
     /// menjadi penanda terbaca, bukan dijalankan.
-    fn expand_to_text(&mut self, input: &str, depth: usize) -> Result<String, ExpandError> {
+    fn expand_to_text(&mut self, input: &str, depth: usize) -> Result<(String, bool), ExpandError> {
         let mut segments = Vec::new();
-        self.expand_into(input, depth, &mut segments)?;
-        Ok(segments_to_preview_text(&segments, self.ctx.language))
+        let derived = self.expand_into(input, depth, &mut segments)?;
+        Ok((segments_to_preview_text(&segments, self.ctx.language), derived))
     }
 
     fn expand_into(
@@ -615,7 +677,8 @@ impl<'a> Expander<'a> {
         input: &str,
         depth: usize,
         segments: &mut Vec<Segment>,
-    ) -> Result<(), ExpandError> {
+    ) -> Result<bool, ExpandError> {
+        let mut derived = false;
         let bytes = input.as_bytes();
         let mut i = 0usize;
         let mut text_start = 0usize;
@@ -637,7 +700,7 @@ impl<'a> Expander<'a> {
                 let text = &input[text_start..i];
                 self.push_text(segments, text);
             }
-            self.expand_call(&call, depth, segments)?;
+            derived |= self.expand_call(&call, depth, segments)?;
             i = call.end;
             text_start = i;
         }
@@ -645,7 +708,7 @@ impl<'a> Expander<'a> {
             let text = &input[text_start..];
             self.push_text(segments, text);
         }
-        Ok(())
+        Ok(derived)
     }
 
     fn expand_call(
@@ -653,7 +716,8 @@ impl<'a> Expander<'a> {
         call: &MacroCall<'_>,
         depth: usize,
         segments: &mut Vec<Segment>,
-    ) -> Result<(), ExpandError> {
+    ) -> Result<bool, ExpandError> {
+        let mut derived = false;
         match classify(call.name) {
             MacroKind::Unknown => {
                 self.mark_unknown(call.name);
@@ -670,6 +734,7 @@ impl<'a> Expander<'a> {
             }
             MacroKind::Remark => {}
             MacroKind::Env => {
+                derived = true;
                 let value = std::env::var(call.body.trim()).unwrap_or_default();
                 if value.is_empty() && self.preview_mode {
                     let text = if self.ctx.language.is_english() {
@@ -683,7 +748,26 @@ impl<'a> Expander<'a> {
                 }
             }
             MacroKind::Clip => {
+                derived = true;
                 let arg = call.body.trim();
+                if arg.is_empty() && self.ctx.clip_sensitive {
+                    if self.preview_mode {
+                        let text = if self.ctx.language.is_english() {
+                            "[sensitive clipboard not read]".to_string()
+                        } else {
+                            "[clipboard sensitif tidak dibaca]".to_string()
+                        };
+                        self.push_text(segments, &text);
+                        return Ok(true);
+                    }
+                    return Err(ExpandError::Blocked(
+                        if self.ctx.language.is_english() {
+                            "The current clipboard is marked sensitive, so Clip did not read it. Nothing was pasted.".to_string()
+                        } else {
+                            "Clipboard sekarang bertanda sensitif, jadi Clip tidak membacanya. Tidak ada yang ditempel.".to_string()
+                        },
+                    ));
+                }
                 let value = if arg.is_empty() {
                     self.ctx.clip_current.clone()
                 } else {
@@ -752,20 +836,20 @@ impl<'a> Expander<'a> {
                 } else {
                     let idx = self.rng.below(options.len() as u64) as usize;
                     let chosen = options[idx].to_string();
-                    self.expand_into(&chosen, depth + 1, segments)?;
+                    derived |= self.expand_into(&chosen, depth + 1, segments)?;
                 }
             }
             MacroKind::List => {
                 let options = list_options(call.body);
                 if options.is_empty() {
                     self.mark_unknown(call.name);
-                    return Ok(());
+                    return Ok(false);
                 }
                 if self.preview_mode {
                     let saved_rng = self.rng.0;
                     let mut rendered = Vec::new();
                     for option in &options {
-                        rendered.push(self.expand_to_text(option, depth + 1)?);
+                        rendered.push(self.expand_to_text(option, depth + 1)?.0);
                     }
                     self.rng.0 = saved_rng;
                     let text = format!("[Pilihan: {}]", rendered.join(" / "));
@@ -774,22 +858,35 @@ impl<'a> Expander<'a> {
                     let idx = self.choices[self.choice_index];
                     self.choice_index += 1;
                     let chosen = options[idx.min(options.len() - 1)].to_string();
-                    self.expand_into(&chosen, depth + 1, segments)?;
+                    derived |= self.expand_into(&chosen, depth + 1, segments)?;
                 } else {
                     // Pilihan ditampilkan terolah, tanpa mengonsumsi
                     // pilihan berikutnya dan tanpa mengubah benih acak
                     // utama lebih dari perlu: pakai salinan rng.
                     let saved_rng = self.rng.0;
                     let mut rendered = Vec::new();
+                    let saved_preview = self.preview_mode;
+                    self.preview_mode = true;
+                    let mut rendered_result = Vec::new();
                     for option in &options {
-                        rendered.push(self.expand_to_text(option, depth + 1)?);
+                        match self.expand_to_text(option, depth + 1) {
+                            Ok((text, _)) => rendered_result.push(text),
+                            Err(e) => {
+                                self.preview_mode = saved_preview;
+                                self.rng.0 = saved_rng;
+                                return Err(e);
+                            }
+                        }
                     }
+                    rendered = rendered_result;
+                    self.preview_mode = saved_preview;
                     self.rng.0 = saved_rng;
                     return Err(ExpandError::NeedChoice(rendered));
                 }
             }
             MacroKind::Print => {
-                let text = self.expand_to_text(call.body, depth + 1)?;
+                let (text, text_derived) = self.expand_to_text(call.body, depth + 1)?;
+                derived |= text_derived;
                 if !text.is_empty() {
                     segments.push(Segment::Print(text));
                 }
@@ -804,16 +901,17 @@ impl<'a> Expander<'a> {
                 }
             }
             MacroKind::Open => {
-                let expanded = self.expand_to_text(call.body, depth + 1)?;
+                let (expanded, target_derived) = self.expand_to_text(call.body, depth + 1)?;
+                derived |= target_derived;
                 let target = open_target(&expanded);
                 if target.is_empty() {
                     self.mark_unknown(call.name);
                 } else {
-                    segments.push(Segment::Open(target));
+                    segments.push(Segment::Open { target, derived: target_derived });
                 }
             }
         }
-        Ok(())
+        Ok(derived)
     }
 }
 
@@ -870,7 +968,7 @@ pub fn segments_to_preview_text(segments: &[Segment], language: Language) -> Str
                     }
                 }
             }
-            Segment::Open(target) => out.push_str(&format!("[{}: {target}]", if language.is_english() { "Open" } else { "Buka" })),
+            Segment::Open { target, .. } => out.push_str(&format!("[{}: {target}]", if language.is_english() { "Open" } else { "Buka" })),
         }
     }
     out
@@ -950,7 +1048,7 @@ pub fn preview(body: &str, ctx: &MacroContext) -> MacroPreview {
     let open_targets = segments
         .iter()
         .filter_map(|s| match s {
-            Segment::Open(target) => Some(target.clone()),
+            Segment::Open { target, .. } => Some(target.clone()),
             _ => None,
         })
         .collect();
@@ -1007,6 +1105,7 @@ mod tests {
             now: fixed_now(),
             tz_offset_minutes: Some(420),
             clip_current: "isi clipboard".to_string(),
+            clip_sensitive: false,
             clip_history: vec!["terbaru".to_string(), "kedua".to_string()],
             seed: 42,
             language: Language::Indonesian,
@@ -1252,13 +1351,13 @@ mod tests {
         let expansion = expand("%Open(mspaint.exe|Open||3)%", &ctx(), &[]).expect("olah");
         assert_eq!(
             expansion.segments,
-            vec![Segment::Open("mspaint.exe".to_string())]
+            vec![Segment::Open { target: "mspaint.exe".to_string(), derived: false }]
         );
         // Tidak peka huruf.
         let expansion = expand("%open(https://example.com)%", &ctx(), &[]).expect("olah");
         assert_eq!(
             expansion.segments,
-            vec![Segment::Open("https://example.com".to_string())]
+            vec![Segment::Open { target: "https://example.com".to_string(), derived: false }]
         );
     }
 
@@ -1304,5 +1403,56 @@ mod tests {
         assert!(needs_interaction("%List(\na\n)%"));
         assert!(needs_interaction("%Open(x)%"));
         assert!(!needs_interaction("%ExTime(#x)%"));
+    }
+    #[test]
+    fn sensitive_clip_preview_and_expand_blocked() {
+        let mut context = ctx();
+        context.clip_current = String::new();
+        context.clip_sensitive = true;
+        let previewed = preview("Nilai %Clip()%", &context);
+        assert_eq!(previewed.text, "Nilai [clipboard sensitif tidak dibaca]");
+        match expand("Nilai %Clip()%", &context, &[]) {
+            Err(ExpandError::Blocked(message)) => {
+                assert!(message.contains("bertanda sensitif"));
+                assert!(message.contains("Tidak ada yang ditempel"));
+            }
+            other => panic!("harus Blocked, dapat {other:?}"),
+        }
+        // Riwayat Clip(x) bukan clipboard sekarang, tetap jalan.
+        assert_eq!(
+            segments_to_preview_text(
+                &expand("%Clip(1)%", &context, &[]).expect("riwayat").segments,
+                Language::Indonesian,
+            ),
+            "terbaru"
+        );
+    }
+
+    #[test]
+    fn derived_open_targets_are_tainted_and_validated() {
+        let mut context = ctx();
+        context.clip_current = "https://example.com/aman".to_string();
+        let expansion = expand("%Open(%Clip()%)%", &context, &[]).expect("clip https");
+        assert_eq!(expansion.segments, vec![Segment::Open {
+            target: "https://example.com/aman".to_string(), derived: true,
+        }]);
+        assert!(validate_open_target("https://example.com/aman", true, Language::Indonesian).is_ok());
+        assert!(validate_open_target("mailto:halo@example.com", true, Language::Indonesian).is_ok());
+        for target in [
+            "mspaint.exe", "C:\\Windows\\System32\\calc.exe", "file:///C:/rahasia.txt",
+            "\\\\server\\share\\x.exe", "https://example.com/a b", "javascript:alert(1)",
+            "https:example.com", "https://user@example.com", "mailto:tanpa-at",
+        ] {
+            assert!(validate_open_target(target, true, Language::Indonesian).is_err(), "{target}");
+        }
+        // Literal tetap boleh program/berkas.
+        assert!(validate_open_target("mspaint.exe", false, Language::Indonesian).is_ok());
+        // Taint melewati List terpilih dan Env kosong.
+        let expansion = expand("%Open(%List(\nhttps://example.com\n%Clip()%\n)%)%", &context, &[1]).expect("list clip");
+        assert!(matches!(expansion.segments.as_slice(), [Segment::Open { derived: true, .. }]));
+        std::env::set_var("BLITZEUR_UJI_TARGET", "calc.exe");
+        let expansion = expand("%Open(%Env(BLITZEUR_UJI_TARGET)%)%", &context, &[]).expect("env");
+        std::env::remove_var("BLITZEUR_UJI_TARGET");
+        assert!(matches!(expansion.segments.as_slice(), [Segment::Open { target, derived: true }] if target == "calc.exe"));
     }
 }

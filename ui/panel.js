@@ -22,6 +22,10 @@
   // Alur makro: {itemId, mode:"paste"|"copy", choices:[], step}
   var macroFlow = null;
   var promptSelected = 0;
+  // Single-flight frontend: klik, Enter, angka cepat, salin, dan
+  // riwayat tidak memulai aksi kedua selama aksi pertama jalan
+  // atau prompt makro menunggu.
+  var actionBusy = false;
 
   var settings = null;
   var folders = [];
@@ -624,6 +628,12 @@
   }
 
   function refreshOnShow() {
+    if (macroFlow && !promptEl.hidden) {
+      // Prompt List/Open masih menunggu: jangan muat ulang daftar
+      // atau rebut fokus dari tombol prompt.
+      return;
+    }
+    if (!macroFlow) actionBusy = false;
     window.BZ.invokeRetry("take_pending_message")
       .then(function (msg) {
         showMessage(msg || "");
@@ -649,61 +659,79 @@
   }
 
   function pasteSelected() {
-    if (listLoading) return;
+    if (listLoading || actionBusy || macroFlow) return;
     var entry = entries[selected];
     if (!isPasteable(entry)) return;
     showMessage("");
+    actionBusy = true;
     if (entry.type === "item") {
       startMacroFlow(entry.item.id, "paste");
     } else {
       invoke("paste_history", { id: entry.hist.id }).catch(function (e) {
+        actionBusy = false;
         showMessage(window.BZ.friendlyError(e));
       });
+      // Sukses: panel disembunyikan backend. actionBusy dibuka
+      // lagi saat panel tampil berikutnya.
     }
   }
 
   function copySelected() {
-    if (listLoading) return;
+    if (listLoading || actionBusy || macroFlow) return;
     var entry = entries[selected];
     if (!isPasteable(entry)) return;
     showMessage("");
+    actionBusy = true;
     if (entry.type === "item") {
       // Salin hasil olahan; List ditanyakan, aksi tidak dijalankan.
       startMacroFlow(entry.item.id, "copy");
     } else {
-      invoke("copy_history", { id: entry.hist.id }).catch(function (e) {
-        showMessage(window.BZ.friendlyError(e));
-      });
+      invoke("copy_history", { id: entry.hist.id })
+        .catch(function (e) {
+          showMessage(window.BZ.friendlyError(e));
+        })
+        .then(function () { actionBusy = false; });
     }
   }
 
   // ---------- alur makro: pilih List, konfirmasi Open ----------
 
   function startMacroFlow(itemId, mode) {
-    macroFlow = { itemId: itemId, mode: mode, choices: [] };
+    if (macroFlow) return;
+    actionBusy = true;
+    macroFlow = { itemId: itemId, mode: mode, choices: [], inFlight: false };
     advanceMacroFlow(false);
   }
 
   function advanceMacroFlow(openConfirmed) {
-    if (!macroFlow) return;
-    var cmd = macroFlow.mode === "copy" ? "copy_item" : "paste_item";
-    var args = { id: macroFlow.itemId, choices: macroFlow.choices };
-    if (macroFlow.mode !== "copy") args.openConfirmed = !!openConfirmed;
+    if (!macroFlow || macroFlow.inFlight) return;
+    macroFlow.inFlight = true;
+    actionBusy = true;
+    var flow = macroFlow;
+    var cmd = flow.mode === "copy" ? "copy_item" : "paste_item";
+    var args = { id: flow.itemId, choices: flow.choices.slice() };
+    if (flow.mode !== "copy") args.openConfirmed = !!openConfirmed;
     invoke(cmd, args)
       .then(function (step) {
-        if (!macroFlow) return;
+        if (macroFlow !== flow) return;
+        flow.inFlight = false;
         if (step.kind === "list") {
+          actionBusy = false;
           showListPrompt(step.options || []);
         } else if (step.kind === "open") {
+          actionBusy = false;
           showOpenPrompt(step.targets || []);
         } else {
           macroFlow = null;
           hidePrompt();
-          // Panel disembunyikan Rust sesudah tempel/salin jalan.
+          // Panel disembunyikan Rust. actionBusy tetap sampai
+          // panel tampil lagi, backend juga menjaga thread tempel.
         }
       })
       .catch(function (e) {
+        if (macroFlow !== flow) return;
         macroFlow = null;
+        actionBusy = false;
         hidePrompt();
         showMessage(window.BZ.friendlyError(e));
       });
@@ -714,7 +742,9 @@
   }
 
   function cancelMacroFlow() {
+    if (macroFlow && macroFlow.inFlight) return;
     macroFlow = null;
+    actionBusy = false;
     hidePrompt();
     invoke("cancel_macro").catch(function () {});
     qEl.focus();
@@ -728,7 +758,7 @@
     promptConfirmBtn.hidden = true;
     renderListPrompt(options);
     promptEl.hidden = false;
-    promptCancelBtn.focus();
+    promptBodyEl.focus();
   }
 
   function renderListPrompt(options) {
@@ -789,7 +819,7 @@
   }
 
   function chooseListOption(idx) {
-    if (!macroFlow) return;
+    if (!macroFlow || macroFlow.inFlight || actionBusy) return;
     macroFlow.choices.push(idx);
     advanceMacroFlow(false);
   }
@@ -818,6 +848,7 @@ note.textContent = t("openPromptNote");
 
   promptCancelBtn.addEventListener("click", cancelMacroFlow);
   promptConfirmBtn.addEventListener("click", function () {
+    if (!macroFlow || macroFlow.inFlight || actionBusy) return;
     hidePrompt();
     advanceMacroFlow(true);
   });
@@ -831,12 +862,20 @@ note.textContent = t("openPromptNote");
     if (macroFlow && !promptEl.hidden) {
       if (ev.key === "Escape") {
         ev.preventDefault();
-        cancelMacroFlow();
+        if (!ev.repeat) cancelMacroFlow();
       } else if (!promptConfirmBtn.hidden) {
         if (ev.key === "Enter") {
           ev.preventDefault();
-          hidePrompt();
-          advanceMacroFlow(true);
+          if (ev.repeat) return;
+          // Enter mengikuti fokus. Fokus hilang tidak berarti setuju.
+          if (document.activeElement === promptCancelBtn) {
+            cancelMacroFlow();
+          } else if (document.activeElement === promptConfirmBtn) {
+            if (!macroFlow.inFlight && !actionBusy) {
+              hidePrompt();
+              advanceMacroFlow(true);
+            }
+          }
         }
       } else {
         var options = macroFlow.options || [];
@@ -850,8 +889,14 @@ note.textContent = t("openPromptNote");
           movePromptSelection(promptSelected - 1);
         } else if (ev.key === "Enter") {
           ev.preventDefault();
-          chooseListOption(promptSelected);
+          if (ev.repeat) return;
+          if (document.activeElement === promptCancelBtn) {
+            cancelMacroFlow();
+          } else if (document.activeElement === promptBodyEl) {
+            chooseListOption(promptSelected);
+          }
         } else if (/^[1-9]$/.test(ev.key)) {
+          if (ev.repeat) return;
           var idx = Number(ev.key) - 1;
           if (idx < options.length) {
             ev.preventDefault();
@@ -904,6 +949,7 @@ note.textContent = t("openPromptNote");
       }
     } else if (ev.key === "Enter") {
       ev.preventDefault();
+      if (ev.repeat) return;
       var enterEntry = entries[selected];
       if (enterEntry && enterEntry.type === "loadmore") {
         loadMoreHistory();
@@ -914,6 +960,7 @@ note.textContent = t("openPromptNote");
         pasteSelected();
       }
     } else if ((ev.ctrlKey || ev.metaKey) && (ev.key === "c" || ev.key === "C")) {
+      if (ev.repeat) return;
       // Salin entri terpilih, kecuali pengguna sedang menyalin
       // teks pencarian yang ia tandai sendiri.
       var selText = qEl.value.substring(qEl.selectionStart || 0, qEl.selectionEnd || 0);
@@ -922,6 +969,7 @@ note.textContent = t("openPromptNote");
         copySelected();
       }
     } else if (/^[1-9]$/.test(ev.key) && (ev.altKey || qEl.value.trim() === "")) {
+      if (ev.repeat) return;
       // Angka cepat sesuai badge: baris tempel terlihat ke-n.
       // Alt+angka selalu, angka polos saat pencarian kosong.
       var want = Number(ev.key);

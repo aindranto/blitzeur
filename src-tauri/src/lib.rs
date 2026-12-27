@@ -14,7 +14,8 @@ mod macros;
 mod paste;
 mod update;
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -80,15 +81,70 @@ pub(crate) struct AppState {
     /// Alur makro yang sedang menunggu pilihan List atau konfirmasi
     /// Open di panel. Konteksnya dibekukan di sini.
     pending_macro: Mutex<Option<PendingMacro>>,
+    /// Satu langkah alur makro diproses pada satu waktu.
+    macro_flow_lock: Mutex<()>,
+    /// Satu aksi tempel/salin berjalan pada satu waktu.
+    action_busy: Arc<AtomicBool>,
     /// Item yang harus dibuka panel sebagai alur makro, diisi
     /// hotkey item terakhir bila templatnya berisi List/Open.
     pending_macro_item: Mutex<Option<i64>>,
 }
 
-/// Konteks beku satu alur makro di panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FlowMode {
+    Paste,
+    Copy,
+}
+
+/// Alur makro tertunda. Isi templat, konteks, pilihan, dan hasil
+/// olahan Open dibekukan di backend. Konfirmasi frontend hanya
+/// memakai hasil ini sekali, tidak mengolah ulang.
+#[derive(Clone)]
 struct PendingMacro {
     item_id: i64,
+    mode: FlowMode,
+    body: String,
     ctx: macros::MacroContext,
+    choices: Vec<usize>,
+    options: Vec<String>,
+    expansion: Option<macros::Expansion>,
+    targets: Vec<String>,
+    target: Option<isize>,
+    created_at: Instant,
+}
+
+const PENDING_MACRO_TTL: Duration = Duration::from_secs(60);
+
+fn pending_expired(pending: &PendingMacro, now: Instant) -> bool {
+    now.duration_since(pending.created_at) > PENDING_MACRO_TTL
+}
+
+/// Penjaga single-flight aksi. Drop membuka lagi, termasuk saat
+/// thread tempel selesai atau gagal.
+struct ActionGuard {
+    busy: Arc<AtomicBool>,
+}
+
+impl Drop for ActionGuard {
+    fn drop(&mut self) {
+        self.busy.store(false, Ordering::SeqCst);
+    }
+}
+
+fn try_acquire_action(state: &AppState) -> Option<ActionGuard> {
+    state
+        .action_busy
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .ok()
+        .map(|_| ActionGuard { busy: Arc::clone(&state.action_busy) })
+}
+
+fn action_busy_error() -> String {
+    i18n::tr(
+        "Aksi sebelumnya masih berjalan. Tunggu sebentar.",
+        "The previous action is still running. Wait a moment.",
+    )
+    .to_string()
 }
 
 pub(crate) fn lock_db<'a>(state: &'a AppState) -> std::sync::MutexGuard<'a, db::Db> {
@@ -222,6 +278,7 @@ fn load_settings(database: &db::Db) -> Settings {
         get_f64("main_height", defaults.main_height),
     )
     .unwrap_or((defaults.main_width, defaults.main_height));
+    let privacy = db::history_privacy_state(database);
     let language = i18n::Language::from_setting(
         db::get_setting(database, "language").as_deref(),
     );
@@ -236,9 +293,9 @@ fn load_settings(database: &db::Db) -> Settings {
         )),
         hotkey_panel: get_hotkey("hotkey_panel", &defaults.hotkey_panel),
         hotkey_last: get_hotkey("hotkey_last", &defaults.hotkey_last),
-        history_enabled: db::get_setting(database, "history_enabled").as_deref() != Some("0"),
-        history_paused: db::get_setting(database, "history_paused").as_deref() == Some("1"),
-        history_privacy_notice_pending: db::history_privacy_notice_pending(database),
+        history_enabled: privacy.enabled,
+        history_paused: privacy.paused,
+        history_privacy_notice_pending: privacy.notice_pending,
         language: language.as_setting().to_string(),
         theme: normalize_theme(db::get_setting(database, "theme").as_deref()),
         template_order: db::TemplateOrder::from_setting(
@@ -771,6 +828,7 @@ impl MacroStep {
 
 /// Bekukan konteks makro: waktu sekarang, clipboard teks pengguna
 /// sebelum apa pun ditulis, riwayat teks, dan benih acak.
+/// Clipboard sensitif tidak dibaca; konteks hanya membawa tandanya.
 fn fresh_macro_context(state: &AppState) -> macros::MacroContext {
     let (now, tz_offset_minutes) = paste::local_now();
     let clip_history = {
@@ -782,37 +840,212 @@ fn fresh_macro_context(state: &AppState) -> macros::MacroContext {
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0x9E37_79B9_7F4A_7C15)
         ^ (std::process::id() as u64).rotate_left(32);
+    let (clip_current, clip_sensitive) = match paste::read_clipboard_text_checked() {
+        paste::ClipRead::Text(text) => (text, false),
+        paste::ClipRead::Sensitive => (String::new(), true),
+        paste::ClipRead::Empty => (String::new(), false),
+    };
     macros::MacroContext {
         now,
         tz_offset_minutes,
-        clip_current: paste::read_clipboard_text().unwrap_or_default(),
+        clip_current,
+        clip_sensitive,
         clip_history,
         seed,
         language: i18n::language(),
     }
 }
 
-/// Ambil konteks alur makro untuk item ini. Alur baru (belum ada
-/// pilihan) selalu membekukan konteks baru; alur lanjutan memakai
-/// konteks yang sama supaya tanggal, clipboard, dan hasil acak
-/// tidak berubah di tengah memilih.
-fn macro_context_for(state: &AppState, item_id: i64, choices: &[usize]) -> macros::MacroContext {
-    let mut pending = state.pending_macro.lock().unwrap_or_else(|e| e.into_inner());
-    let reuse = !choices.is_empty()
-        && pending
-            .as_ref()
-            .is_some_and(|pending| pending.item_id == item_id);
-    if !reuse {
-        *pending = Some(PendingMacro {
-            item_id,
-            ctx: fresh_macro_context(state),
-        });
-    }
-    pending.as_ref().expect("pending baru dibuat").ctx.clone()
-}
-
 fn clear_pending_macro(state: &AppState) {
     *state.pending_macro.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn has_pending_macro(state: &AppState) -> bool {
+    let mut pending = state.pending_macro.lock().unwrap_or_else(|e| e.into_inner());
+    if pending.as_ref().is_some_and(|p| pending_expired(p, Instant::now())) {
+        *pending = None;
+    }
+    pending.is_some()
+}
+
+enum FlowOutcome {
+    List(Vec<String>),
+    Open(Vec<String>),
+    Execute {
+        pending: PendingMacro,
+        expansion: macros::Expansion,
+        guard: ActionGuard,
+    },
+}
+
+fn flow_error(id: &str, en: &str) -> String {
+    i18n::tr(id, en).to_string()
+}
+
+/// Majukan alur makro satu langkah. Pemanggil memegang
+/// macro_flow_lock. open_confirmed dari frontend tidak pernah
+/// cukup: backend wajib punya ekspansi tertunda yang cocok,
+/// belum kedaluwarsa, dan ekspansi itu diambil sekali saja.
+fn advance_macro_flow(
+    state: &AppState,
+    id: i64,
+    mode: FlowMode,
+    choices: &[usize],
+    open_confirmed: bool,
+) -> Result<FlowOutcome, String> {
+    if open_confirmed {
+        if mode != FlowMode::Paste {
+            return Err(flow_error(
+                "Konfirmasi Open tidak cocok dengan alur yang menunggu.",
+                "The Open confirmation does not match the waiting flow.",
+            ));
+        }
+        let guard = try_acquire_action(state).ok_or_else(action_busy_error)?;
+        let mut slot = state.pending_macro.lock().unwrap_or_else(|e| e.into_inner());
+        let valid = slot.as_ref().is_some_and(|pending| {
+            pending.item_id == id
+                && pending.mode == mode
+                && pending.choices == choices
+                && pending.expansion.is_some()
+                && !pending_expired(pending, Instant::now())
+        });
+        if !valid {
+            if slot.as_ref().is_some_and(|p| pending_expired(p, Instant::now())) {
+                *slot = None;
+            }
+            return Err(flow_error(
+                "Konfirmasi Open sudah kedaluwarsa atau tidak cocok. Pilih templatnya lagi.",
+                "The Open confirmation expired or does not match. Choose the template again.",
+            ));
+        }
+        let pending = slot.take().expect("pending valid");
+        let expansion = pending.expansion.clone().expect("ekspansi valid");
+        return Ok(FlowOutcome::Execute { pending, expansion, guard });
+    }
+
+    let guard = try_acquire_action(state).ok_or_else(action_busy_error)?;
+    let pending = {
+        let mut slot = state.pending_macro.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(|p| pending_expired(p, Instant::now())) {
+            *slot = None;
+            if !choices.is_empty() {
+                return Err(flow_error(
+                    "Pilihan makro sudah kedaluwarsa. Pilih templatnya lagi.",
+                    "The macro choice expired. Choose the template again.",
+                ));
+            }
+        }
+        match slot.as_mut() {
+            Some(pending) => {
+                if pending.item_id != id || pending.mode != mode {
+                    return Err(flow_error(
+                        "Alur makro lain masih menunggu. Batalkan dulu dengan Esc.",
+                        "Another macro flow is still waiting. Cancel it with Esc first.",
+                    ));
+                }
+                if choices == pending.choices.as_slice() {
+                    // Langkah yang sama diulang: kembalikan keadaan
+                    // tertunda yang sama, jangan olah ulang.
+                    if pending.expansion.is_some() {
+                        return Ok(FlowOutcome::Open(pending.targets.clone()));
+                    }
+                    if !pending.options.is_empty() {
+                        return Ok(FlowOutcome::List(pending.options.clone()));
+                    }
+                } else if pending.expansion.is_none()
+                    && choices.len() == pending.choices.len() + 1
+                    && choices[..pending.choices.len()] == pending.choices[..]
+                    && choices.last().is_some_and(|choice| *choice < pending.options.len())
+                {
+                    pending.choices = choices.to_vec();
+                    pending.options.clear();
+                } else {
+                    return Err(flow_error(
+                        "Pilihan makro tidak cocok dengan alur yang menunggu.",
+                        "The macro choice does not match the waiting flow.",
+                    ));
+                }
+                pending.clone()
+            }
+            None => {
+                if !choices.is_empty() {
+                    return Err(flow_error(
+                        "Alur makro tidak ditemukan. Pilih templatnya lagi.",
+                        "The macro flow was not found. Choose the template again.",
+                    ));
+                }
+                let body = {
+                    let db = lock_db(state);
+                    db::get_item(&db, id)?
+                        .ok_or_else(|| flow_error("Templat tidak ditemukan.", "Template not found."))?
+                        .body
+                };
+                let pending = PendingMacro {
+                    item_id: id,
+                    mode,
+                    body,
+                    ctx: fresh_macro_context(state),
+                    choices: Vec::new(),
+                    options: Vec::new(),
+                    expansion: None,
+                    targets: Vec::new(),
+                    target: *state.target.lock().unwrap_or_else(|e| e.into_inner()),
+                    created_at: Instant::now(),
+                };
+                *slot = Some(pending.clone());
+                pending
+            }
+        }
+    };
+
+    match macros::expand(&pending.body, &pending.ctx, &pending.choices) {
+        Err(macros::ExpandError::NeedChoice(options)) => {
+            let mut slot = state.pending_macro.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(current) = slot.as_mut() {
+                if current.item_id == id && current.mode == mode {
+                    current.options = options.clone();
+                }
+            }
+            Ok(FlowOutcome::List(options))
+        }
+        Err(macros::ExpandError::Blocked(message)) => {
+            clear_pending_macro(state);
+            Err(message)
+        }
+        Ok(expansion) => {
+            for segment in &expansion.segments {
+                if let macros::Segment::Open { target, derived } = segment {
+                    if let Err(message) =
+                        macros::validate_open_target(target, *derived, i18n::language())
+                    {
+                        clear_pending_macro(state);
+                        return Err(message);
+                    }
+                }
+            }
+            let targets: Vec<String> = expansion
+                .segments
+                .iter()
+                .filter_map(|segment| match segment {
+                    macros::Segment::Open { target, .. } => Some(target.clone()),
+                    _ => None,
+                })
+                .collect();
+            if mode == FlowMode::Paste && !targets.is_empty() {
+                let mut slot = state.pending_macro.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(current) = slot.as_mut() {
+                    current.expansion = Some(expansion);
+                    current.targets = targets.clone();
+                    current.options.clear();
+                }
+                // Prompt menunggu: penjaga aksi dilepas di sini.
+                drop(guard);
+                return Ok(FlowOutcome::Open(targets));
+            }
+            clear_pending_macro(state);
+            Ok(FlowOutcome::Execute { pending, expansion, guard })
+        }
+    }
 }
 
 /// Pratinjau hasil olahan makro untuk panel dan editor. Tidak
@@ -837,6 +1070,7 @@ fn take_pending_macro_item(state: tauri::State<'_, AppState>) -> Option<i64> {
 /// Batalkan alur makro yang menunggu pilihan/konfirmasi.
 #[tauri::command]
 fn cancel_macro(state: tauri::State<'_, AppState>) {
+    let _flow = state.macro_flow_lock.lock().unwrap_or_else(|e| e.into_inner());
     clear_pending_macro(&state);
 }
 
@@ -852,28 +1086,26 @@ fn copy_item(
     choices: Option<Vec<usize>>,
 ) -> Result<MacroStep, String> {
     let choices = choices.unwrap_or_default();
-    let body = {
-        let db = lock_db(&state);
-        db::get_item(&db, id)?
-            .ok_or_else(|| i18n::tr("Templat tidak ditemukan.", "Template not found.").to_string())?
-            .body
-    };
-    let ctx = macro_context_for(&state, id, &choices);
-    match macros::expand(&body, &ctx, &choices) {
-        Err(macros::ExpandError::NeedChoice(options)) => Ok(MacroStep {
+    let _flow = state.macro_flow_lock.lock().unwrap_or_else(|e| e.into_inner());
+    match advance_macro_flow(&state, id, FlowMode::Copy, &choices, false)? {
+        FlowOutcome::List(options) => Ok(MacroStep {
             kind: "list".to_string(),
             options,
             targets: Vec::new(),
         }),
-        Ok(expansion) => {
-            clear_pending_macro(&state);
+        FlowOutcome::Open(targets) => Ok(MacroStep {
+            kind: "open".to_string(),
+            options: Vec::new(),
+            targets,
+        }),
+        FlowOutcome::Execute { expansion, guard: _guard, .. } => {
             let mut text = String::new();
             for segment in &expansion.segments {
                 match segment {
                     macros::Segment::Text(t) | macros::Segment::Print(t) => {
                         text.push_str(t);
                     }
-                    macros::Segment::Control(_) | macros::Segment::Open(_) => {}
+                    macros::Segment::Control(_) | macros::Segment::Open { .. } => {}
                 }
             }
             paste::write_clipboard_text(&text)?;
@@ -889,12 +1121,10 @@ fn copy_item(
     }
 }
 
-/// Tempel templat ke jendela tujuan yang dicatat saat panel dibuka,
+/// Tempel templat ke jendela tujuan yang dicatat saat alur dimulai,
 /// mengolah makronya. Bila ada List yang belum dipilih, hasilnya
-/// kind "list" berisi pilihan terolah dan panel tetap terbuka.
-/// Bila ada Open dan belum dikonfirmasi, hasilnya kind "open"
-/// berisi target persisnya dan belum ada apa pun yang dijalankan.
-/// Selain itu urutan segmen dijalankan di thread terpisah.
+/// kind "list". Bila ada Open, hasilnya kind "open" dan ekspansi
+/// persisnya disimpan backend sampai konfirmasi sekali pakai.
 #[tauri::command]
 fn paste_item(
     app: AppHandle,
@@ -904,42 +1134,29 @@ fn paste_item(
     open_confirmed: Option<bool>,
 ) -> Result<MacroStep, String> {
     let choices = choices.unwrap_or_default();
-    let body = {
-        let db = lock_db(&state);
-        db::get_item(&db, id)?
-            .ok_or_else(|| i18n::tr("Templat tidak ditemukan.", "Template not found.").to_string())?
-            .body
-    };
-    let ctx = macro_context_for(&state, id, &choices);
-    let expansion = match macros::expand(&body, &ctx, &choices) {
-        Err(macros::ExpandError::NeedChoice(options)) => {
-            return Ok(MacroStep {
-                kind: "list".to_string(),
-                options,
-                targets: Vec::new(),
-            });
-        }
-        Ok(expansion) => expansion,
-    };
-    let targets: Vec<String> = expansion
-        .segments
-        .iter()
-        .filter_map(|segment| match segment {
-            macros::Segment::Open(target) => Some(target.clone()),
-            _ => None,
-        })
-        .collect();
-    if !targets.is_empty() && !open_confirmed.unwrap_or(false) {
-        return Ok(MacroStep {
+    let _flow = state.macro_flow_lock.lock().unwrap_or_else(|e| e.into_inner());
+    match advance_macro_flow(
+        &state,
+        id,
+        FlowMode::Paste,
+        &choices,
+        open_confirmed.unwrap_or(false),
+    )? {
+        FlowOutcome::List(options) => Ok(MacroStep {
+            kind: "list".to_string(),
+            options,
+            targets: Vec::new(),
+        }),
+        FlowOutcome::Open(targets) => Ok(MacroStep {
             kind: "open".to_string(),
             options: Vec::new(),
             targets,
-        });
+        }),
+        FlowOutcome::Execute { pending, expansion, guard } => {
+            start_paste_segments(app, id, pending.target, expansion.segments, guard);
+            Ok(MacroStep::done())
+        }
     }
-    clear_pending_macro(&state);
-    let target = *state.target.lock().unwrap_or_else(|e| e.into_inner());
-    start_paste_segments(app, id, target, expansion.segments);
-    Ok(MacroStep::done())
 }
 
 // ---------- perintah IPC: pengaturan ----------
@@ -1005,6 +1222,10 @@ fn ack_history_privacy(
         // Galat simpan diteruskan: banner tetap tampil di UI,
         // pilihan tidak dianggap tercatat.
         match action.as_str() {
+            "keep" => {
+                db::set_setting(&db, "history_enabled", "1")?;
+                db::set_setting(&db, "history_paused", "0")?;
+            }
             "pause" => {
                 db::set_setting(&db, "history_enabled", "1")?;
                 db::set_setting(&db, "history_paused", "1")?;
@@ -1014,8 +1235,11 @@ fn ack_history_privacy(
                 db::set_setting(&db, "history_paused", "0")?;
             }
             _ => {
-                db::set_setting(&db, "history_enabled", "1")?;
-                db::set_setting(&db, "history_paused", "0")?;
+                return Err(i18n::tr(
+                    "Pilihan privasi tidak dikenal. Tidak ada yang diubah.",
+                    "Unknown privacy choice. Nothing was changed.",
+                )
+                .to_string());
             }
         }
         db::set_setting(&db, "history_privacy_notice_seen", "1")?;
@@ -1040,6 +1264,7 @@ fn set_history_paused(app: AppHandle, state: tauri::State<'_, AppState>, paused:
 /// tampil dan jendela utama menerapkan hasil perintah ini.
 #[tauri::command]
 fn set_language(app: AppHandle, state: tauri::State<'_, AppState>, language: String) -> Settings {
+    let privacy = db::history_privacy_state(database);
     let language = i18n::Language::from_setting(Some(&language));
     {
         let db = lock_db(&state);
@@ -1438,15 +1663,29 @@ fn history_payload(state: &AppState, id: i64) -> Result<paste::ClipboardData, St
 /// Tempel ulang entri riwayat (teks atau gambar) ke jendela tujuan.
 #[tauri::command]
 fn paste_history(app: AppHandle, state: tauri::State<'_, AppState>, id: i64) -> Result<(), String> {
+    if has_pending_macro(&state) {
+        return Err(flow_error(
+            "Alur makro masih menunggu. Selesaikan atau batalkan dulu dengan Esc.",
+            "A macro flow is still waiting. Finish it or cancel it with Esc first.",
+        ));
+    }
+    let guard = try_acquire_action(&state).ok_or_else(action_busy_error)?;
     let payload = history_payload(&state, id)?;
     let target = *state.target.lock().unwrap_or_else(|e| e.into_inner());
-    start_paste_payload(app, target, payload, None);
+    start_paste_payload(app, target, payload, None, guard);
     Ok(())
 }
 
 /// Salin entri riwayat ke clipboard saja, lalu sembunyikan panel.
 #[tauri::command]
 fn copy_history(app: AppHandle, state: tauri::State<'_, AppState>, id: i64) -> Result<(), String> {
+    if has_pending_macro(&state) {
+        return Err(flow_error(
+            "Alur makro masih menunggu. Selesaikan atau batalkan dulu dengan Esc.",
+            "A macro flow is still waiting. Finish it or cancel it with Esc first.",
+        ));
+    }
+    let _guard = try_acquire_action(&state).ok_or_else(action_busy_error)?;
     let payload = history_payload(&state, id)?;
     match &payload {
         paste::ClipboardData::Text(text) => paste::write_clipboard_text(text)?,
@@ -1484,19 +1723,23 @@ fn start_paste_segments(
     item_id: i64,
     target: Option<isize>,
     segments: Vec<macros::Segment>,
+    guard: ActionGuard,
 ) {
     if let Some(panel) = app.get_webview_window("panel") {
         let _ = panel.hide();
     }
-    std::thread::spawn(move || match paste::execute_segments(target, &segments) {
+    std::thread::spawn(move || {
+        let _guard = guard;
+        match paste::execute_segments(target, &segments) {
         Ok(()) => {
             let state = app.state::<AppState>();
             let db = lock_db(&state);
             let _ = db::mark_used(&db, item_id);
         }
-        Err(message) => {
-            set_pending(&app, message);
-            show_panel_again(&app);
+            Err(message) => {
+                set_pending(&app, message);
+                show_panel_again(&app);
+            }
         }
     });
 }
@@ -1507,11 +1750,13 @@ fn start_paste_payload(
     target: Option<isize>,
     payload: paste::ClipboardData,
     mark_item: Option<i64>,
+    guard: ActionGuard,
 ) {
     if let Some(panel) = app.get_webview_window("panel") {
         let _ = panel.hide();
     }
     std::thread::spawn(move || {
+        let _guard = guard;
         let result = match &payload {
             paste::ClipboardData::Text(text) => paste::paste_text(target, text),
             paste::ClipboardData::Image(dib) => paste::paste_image(target, dib),
@@ -1782,7 +2027,23 @@ fn handle_last_hotkey(app: &AppHandle) {
                 };
                 match macros::expand(&item.body, &ctx, &[]) {
                     Ok(expansion) => {
-                        start_paste_segments(app.clone(), item.id, target, expansion.segments);
+                        let state = app.state::<AppState>();
+                        if has_pending_macro(&state) {
+                            set_pending(app, flow_error(
+                                "Alur makro masih menunggu. Selesaikan atau batalkan dulu dengan Esc.",
+                                "A macro flow is still waiting. Finish it or cancel it with Esc first.",
+                            ));
+                            show_panel(app, false);
+                        } else if let Some(guard) = try_acquire_action(&state) {
+                            start_paste_segments(app.clone(), item.id, target, expansion.segments, guard);
+                        } else {
+                            set_pending(app, action_busy_error());
+                            show_panel(app, false);
+                        }
+                    }
+                    Err(macros::ExpandError::Blocked(message)) => {
+                        set_pending(app, message);
+                        show_panel(app, false);
                     }
                     Err(_) => {
                         // Seharusnya tidak terjadi tanpa List, tetapi
@@ -1998,6 +2259,8 @@ pub fn run() {
                 hotkeys: Mutex::new((default_panel_shortcut(), default_last_shortcut())),
                 tray_items: Mutex::new(None),
                 pending_macro: Mutex::new(None),
+                macro_flow_lock: Mutex::new(()),
+                action_busy: Arc::new(AtomicBool::new(false)),
                 pending_macro_item: Mutex::new(None),
             });
 
@@ -2336,5 +2599,90 @@ mod tests {
         assert_eq!(clamp_panel_list_width(100.0), 220.0);
         assert_eq!(clamp_panel_list_width(2000.0), 900.0);
         assert_eq!(clamp_panel_list_width(340.0), 340.0);
+    }
+    fn test_state() -> AppState {
+        let conn = rusqlite::Connection::open_in_memory().expect("in-memory");
+        let (fts, _) = db::init(&conn).expect("init");
+        AppState {
+            db: Mutex::new(db::Db { conn, fts }),
+            target: Mutex::new(None),
+            pending_message: Mutex::new(None),
+            panel_shown_at: Mutex::new(None),
+            hotkeys: Mutex::new((default_panel_shortcut(), default_last_shortcut())),
+            tray_items: Mutex::new(None),
+            pending_macro: Mutex::new(None),
+            macro_flow_lock: Mutex::new(()),
+            action_busy: Arc::new(AtomicBool::new(false)),
+            pending_macro_item: Mutex::new(None),
+        }
+    }
+
+    #[test]
+    fn open_confirmation_uses_pending_expansion_once() {
+        let state = test_state();
+        let id = {
+            let db = lock_db(&state);
+            db::save_item(&db, None, None, "Buka uji", "%Open(https://example.com)%", false)
+                .expect("simpan")
+        };
+        // Konfirmasi tanpa prompt tidak dipercaya.
+        assert!(advance_macro_flow(&state, id, FlowMode::Paste, &[], true).is_err());
+        match advance_macro_flow(&state, id, FlowMode::Paste, &[], false).expect("prompt") {
+            FlowOutcome::Open(targets) => assert_eq!(targets, vec!["https://example.com"]),
+            _ => panic!("harus Open"),
+        }
+        // Ulang langkah sama mengembalikan prompt yang sama.
+        match advance_macro_flow(&state, id, FlowMode::Paste, &[], false).expect("prompt lagi") {
+            FlowOutcome::Open(targets) => assert_eq!(targets, vec!["https://example.com"]),
+            _ => panic!("harus Open lagi"),
+        }
+        match advance_macro_flow(&state, id, FlowMode::Paste, &[], true).expect("konfirmasi") {
+            FlowOutcome::Execute { expansion, guard, .. } => {
+                assert!(matches!(expansion.segments.as_slice(), [macros::Segment::Open { target, derived: false }] if target == "https://example.com"));
+                // Selama guard hidup aksi lain ditolak.
+                assert!(try_acquire_action(&state).is_none());
+                drop(guard);
+            }
+            _ => panic!("harus Execute"),
+        }
+        // Sekali pakai: konfirmasi kedua gagal.
+        assert!(advance_macro_flow(&state, id, FlowMode::Paste, &[], true).is_err());
+        assert!(try_acquire_action(&state).is_some());
+    }
+
+    #[test]
+    fn list_choice_must_match_pending_options() {
+        let state = test_state();
+        let id = {
+            let db = lock_db(&state);
+            db::save_item(&db, None, None, "Pilih uji", "%List(\nsatu\ndua\n)%", false)
+                .expect("simpan")
+        };
+        match advance_macro_flow(&state, id, FlowMode::Paste, &[], false).expect("list") {
+            FlowOutcome::List(options) => assert_eq!(options, vec!["satu", "dua"]),
+            _ => panic!("harus List"),
+        }
+        assert!(advance_macro_flow(&state, id, FlowMode::Paste, &[9], false).is_err());
+        assert!(advance_macro_flow(&state, id, FlowMode::Paste, &[0, 1], false).is_err());
+        match advance_macro_flow(&state, id, FlowMode::Paste, &[1], false).expect("pilih") {
+            FlowOutcome::Execute { expansion, .. } => {
+                assert_eq!(expansion.segments, vec![macros::Segment::Text("dua".to_string())]);
+            }
+            _ => panic!("harus Execute"),
+        }
+    }
+
+    #[test]
+    fn load_settings_privacy_invalid_fails_closed() {
+        let conn = rusqlite::Connection::open_in_memory().expect("in-memory");
+        let (fts, _) = db::init(&conn).expect("init");
+        let database = db::Db { conn, fts };
+        db::set_setting(&database, "history_enabled", "2").expect("rusak");
+        db::set_setting(&database, "history_paused", "rusak").expect("jeda rusak");
+        db::set_setting(&database, "history_privacy_notice_seen", "1").expect("banner");
+        let settings = load_settings(&database);
+        assert!(!settings.history_enabled);
+        assert!(settings.history_paused);
+        assert!(!db::history_recording_enabled(&database));
     }
 }
