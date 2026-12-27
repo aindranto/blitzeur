@@ -1264,7 +1264,6 @@ fn set_history_paused(app: AppHandle, state: tauri::State<'_, AppState>, paused:
 /// tampil dan jendela utama menerapkan hasil perintah ini.
 #[tauri::command]
 fn set_language(app: AppHandle, state: tauri::State<'_, AppState>, language: String) -> Settings {
-    let privacy = db::history_privacy_state(database);
     let language = i18n::Language::from_setting(Some(&language));
     {
         let db = lock_db(&state);

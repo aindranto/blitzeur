@@ -166,7 +166,7 @@ mod win {
     };
 
     use super::{
-        format_has_snapshot_equivalent, format_is_unsupported_handle, ClipRead, ClipboardData,
+        format_has_snapshot_equivalent, format_is_unsupported_handle, tr, ClipRead, ClipboardData,
         MAX_HISTORY_TEXT_BYTES, MAX_IMAGE_BYTES, MAX_SNAPSHOT_TEXT_BYTES,
     };
 
